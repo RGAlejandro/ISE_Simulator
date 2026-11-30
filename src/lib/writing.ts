@@ -456,3 +456,23 @@ export function reflowLines(text: string): string {
   }
   return chars.join("");
 }
+
+/**
+ * A practice's format under the current labels (29 Nov 2026): the three
+ * kinds of essay became one "essay", and "formal / informal email or letter"
+ * became separate emails and letters (read from the task instruction; an
+ * email when it doesn't say). Labels still offered at the level, like
+ * Foundation's "descriptive essay", are kept.
+ */
+export function canonicalGenre(genre: string, offered: readonly string[], taskText = ""): string {
+  if (offered.includes(genre)) return genre;
+  const g = genre.trim().toLowerCase();
+  let next = g;
+  if (/^(descriptive|discursive|argumentative) essay$/.test(g)) next = "essay";
+  else if (g === "article (magazine or online)") next = "article";
+  else {
+    const m = g.match(/^(formal|informal) email or letter$/);
+    if (m) next = `${m[1]} ${/\bletter\b/i.test(taskText) && !/\be-?mail\b/i.test(taskText) ? "letter" : "email"}`;
+  }
+  return offered.includes(next) ? next : genre;
+}

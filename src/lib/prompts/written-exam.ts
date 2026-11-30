@@ -48,6 +48,23 @@ export interface LevelSpec {
   writingTypes: { riw: string[]; ew: string[] };
 }
 
+export type EssayKind = "descriptive" | "discursive" | "argumentative";
+
+/** The kinds of essay Trinity can set at each level. The format is a plain "essay"; the task names the kind. */
+export function essayKindsFor(level: ExamLevel): EssayKind[] {
+  if (level === "ISE_FOUNDATION") return [];
+  if (level === "ISE_I") return ["descriptive", "discursive"];
+  if (level === "ISE_IV") return ["discursive", "argumentative"];
+  return ["descriptive", "discursive", "argumentative"];
+}
+
+/** A plain "essay" becomes one of the level's kinds ("discursive essay") so the task can name it; other formats stay. */
+export function withEssayKind(level: ExamLevel, genre: string, rng: () => number = Math.random): string {
+  const kinds = essayKindsFor(level);
+  if (genre.trim().toLowerCase() !== "essay" || kinds.length === 0) return genre;
+  return `${kinds[Math.floor(rng() * kinds.length)]} essay`;
+}
+
 const levelSpecs: Record<ExamLevel, LevelSpec> = {
   // ─────────────────────────────────────────────────────────────────────────
   // ISE FOUNDATION — CEFR A2 (Elementary)
@@ -130,10 +147,11 @@ const levelSpecs: Record<ExamLevel, LevelSpec> = {
     textRegister: "Semi-formal to informal. Accessible and engaging. The text should feel like a well-written magazine article or educational blog post.",
     questionGuidance: "Questions test understanding of main ideas and some detail. False statements should be plausible but subtly wrong (twisted facts, wrong attribution). Gap fill answers can be 1-3 words, testing specific vocabulary from the text.",
     writingWordLimit: { riw: { min: 100, max: 130 }, ew: { min: 100, max: 130 } },
-    // Official Trinity ISE I writing genres (6)
+    // Trinity ISE I writing genres. "essay" covers descriptive and discursive essays (the task says which);
+    // emails and letters are separate formats.
     writingTypes: {
-      riw: ["descriptive essay", "discursive essay", "article (magazine or online)", "informal email or letter", "formal email or letter", "review"],
-      ew: ["descriptive essay", "discursive essay", "article (magazine or online)", "informal email or letter", "formal email or letter", "review"],
+      riw: ["article", "essay", "review", "formal letter", "informal letter", "formal email", "informal email"],
+      ew: ["article", "essay", "review", "formal letter", "informal letter", "formal email", "informal email"],
     },
   },
 
@@ -175,10 +193,11 @@ const levelSpecs: Record<ExamLevel, LevelSpec> = {
     textRegister: "Semi-formal to formal. Academic but accessible. The text should feel like a quality newspaper article, a university textbook excerpt, or a well-researched blog post.",
     questionGuidance: "Questions require inference and careful reading. False statements should be cleverly constructed — plausible and related to the text but with subtle inaccuracies (wrong degree, overgeneralisations, reversed cause-effect). Gap fill answers should test specific vocabulary or phrases (max 3 words).",
     writingWordLimit: { riw: { min: 150, max: 180 }, ew: { min: 150, max: 180 } },
-    // Official Trinity ISE II writing genres (8)
+    // Trinity ISE II writing genres. "essay" covers descriptive, discursive and argumentative essays
+    // (the task says which); emails and letters are separate formats.
     writingTypes: {
-      riw: ["descriptive essay", "discursive essay", "argumentative essay", "article (magazine or online)", "informal email or letter", "formal email or letter", "review", "report"],
-      ew: ["descriptive essay", "discursive essay", "argumentative essay", "article (magazine or online)", "informal email or letter", "formal email or letter", "review", "report"],
+      riw: ["article", "essay", "report", "review", "formal letter", "informal letter", "formal email", "informal email"],
+      ew: ["article", "essay", "report", "review", "formal letter", "informal letter", "formal email", "informal email"],
     },
   },
 
@@ -225,10 +244,11 @@ const levelSpecs: Record<ExamLevel, LevelSpec> = {
     textRegister: "Formal academic register. Dense but clear prose. The writing style should resemble The Economist, The Guardian long-reads, or university-level textbooks.",
     questionGuidance: "Questions demand close reading, inference, and the ability to distinguish nuance. FALSE statements must be sophisticated distractors — paraphrasing the text but subtly distorting meaning (e.g., overstating a claim, confusing correlation with causation, attributing an idea to the wrong source). Gap fill answers should test precise vocabulary and collocations, including 2-3 word phrases.",
     writingWordLimit: { riw: { min: 200, max: 230 }, ew: { min: 200, max: 230 } },
-    // Official Trinity ISE III writing genres (8)
+    // Trinity ISE III writing genres. "essay" covers descriptive, discursive and argumentative essays
+    // (the task says which); emails and letters are separate formats.
     writingTypes: {
-      riw: ["descriptive essay", "discursive essay", "argumentative essay", "article (magazine or online)", "informal email or letter", "formal email or letter", "review", "report"],
-      ew: ["descriptive essay", "discursive essay", "argumentative essay", "article (magazine or online)", "informal email or letter", "formal email or letter", "review", "report"],
+      riw: ["article", "essay", "report", "review", "formal letter", "informal letter", "formal email", "informal email"],
+      ew: ["article", "essay", "report", "review", "formal letter", "informal letter", "formal email", "informal email"],
     },
   },
 
@@ -379,8 +399,9 @@ export function getQuestionsPrompt(
 ): string {
   const readingOnly = opts?.readingOnly ?? false;
   const spec = levelSpecs[level];
-  const riwType = spec.writingTypes.riw[Math.floor(Math.random() * spec.writingTypes.riw.length)];
-  const ewType = spec.writingTypes.ew[Math.floor(Math.random() * spec.writingTypes.ew.length)];
+  // A plain "essay" gets its kind here, so the task can say "Write a discursive essay…".
+  const riwType = withEssayKind(level, spec.writingTypes.riw[Math.floor(Math.random() * spec.writingTypes.riw.length)]);
+  const ewType = withEssayKind(level, spec.writingTypes.ew[Math.floor(Math.random() * spec.writingTypes.ew.length)]);
 
   const paragraphsText = reading1.paragraphs
     .map((p) => `[Paragraph ${p.number}]\n${p.text}`)
@@ -521,8 +542,9 @@ export function getWrittenExamPrompt(level: ExamLevel): string {
   const spec = levelSpecs[level];
   const topicChoice = spec.topics[Math.floor(Math.random() * spec.topics.length)];
   const subjectArea = spec.subjectAreas[Math.floor(Math.random() * spec.subjectAreas.length)];
-  const riwType = spec.writingTypes.riw[Math.floor(Math.random() * spec.writingTypes.riw.length)];
-  const ewType = spec.writingTypes.ew[Math.floor(Math.random() * spec.writingTypes.ew.length)];
+  // A plain "essay" gets its kind here, so the task can say "Write a discursive essay…".
+  const riwType = withEssayKind(level, spec.writingTypes.riw[Math.floor(Math.random() * spec.writingTypes.riw.length)]);
+  const ewType = withEssayKind(level, spec.writingTypes.ew[Math.floor(Math.random() * spec.writingTypes.ew.length)]);
 
   return `You are an expert exam creator for Trinity College London ISE (Integrated Skills in English) exams.
 Generate a complete ISE ${level.replace("ISE_", "")} level (CEFR ${spec.cefr}) Reading & Writing exam in STRICT JSON format.

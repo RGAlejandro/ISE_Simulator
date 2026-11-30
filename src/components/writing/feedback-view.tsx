@@ -202,50 +202,54 @@ export function FeedbackView({ draft, previous, taskType, task, cefr }: Props) {
               />
             </div>
 
-            <div className="lg:col-span-2 space-y-2 lg:max-h-[42rem] lg:overflow-y-auto lg:pr-1">
-              {fb.issues.length === 0 && (
-                <p className="rounded-xl border border-green-200 dark:border-green-900 bg-green-50 dark:bg-green-950/40 p-4 text-sm text-green-800 dark:text-green-300">{w.noIssues}</p>
-              )}
-              {fb.issues.map((issue, i) => {
-                const isSel = selected?.kind === "issue" && selected.index === i;
-                return (
-                  <button
-                    key={`${issue.start}-${i}`}
-                    id={`item-issue-${i}`}
-                    type="button"
-                    onClick={() => select({ kind: "issue", index: i }, "text")}
-                    className={cn(
-                      "w-full rounded-xl border p-3 text-left transition-colors",
-                      isSel
-                        ? "border-red-300 bg-red-50/80 dark:border-red-800 dark:bg-red-950/40"
-                        : "border-zinc-200 bg-white hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700",
-                    )}
-                  >
-                    <div className="mb-1.5 flex items-center gap-1.5">
-                      <Badge variant="outline" className="text-[10px]">{w.categories[issue.category]}</Badge>
-                      {tagLabel(issue.tag) !== w.categories[issue.category] && (
-                        <span className="text-[10px] text-zinc-400">{tagLabel(issue.tag)}</span>
+            {/* Desktop: the list is exactly as tall as the text card next to it (the grid row) and scrolls inside;
+                a short text still leaves room for a few corrections. */}
+            <div className="lg:col-span-2 lg:relative lg:min-h-[24rem]">
+              <div className="space-y-2 lg:absolute lg:inset-0 lg:overflow-y-auto lg:pr-1">
+                {fb.issues.length === 0 && (
+                  <p className="rounded-xl border border-green-200 dark:border-green-900 bg-green-50 dark:bg-green-950/40 p-4 text-sm text-green-800 dark:text-green-300">{w.noIssues}</p>
+                )}
+                {fb.issues.map((issue, i) => {
+                  const isSel = selected?.kind === "issue" && selected.index === i;
+                  return (
+                    <button
+                      key={`${issue.start}-${i}`}
+                      id={`item-issue-${i}`}
+                      type="button"
+                      onClick={() => select({ kind: "issue", index: i }, "text")}
+                      className={cn(
+                        "w-full rounded-xl border p-3 text-left transition-colors",
+                        isSel
+                          ? "border-red-300 bg-red-50/80 dark:border-red-800 dark:bg-red-950/40"
+                          : "border-zinc-200 bg-white hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700",
                       )}
-                    </div>
-                    <p className="font-serif text-sm leading-snug">
-                      <span className="text-red-600 line-through decoration-red-400 dark:text-red-400">{issue.quote}</span>
-                      <ArrowRight className="mx-1.5 inline h-3 w-3 text-zinc-400" />
-                      <span className="font-semibold text-green-700 dark:text-green-400">{issue.correction}</span>
+                    >
+                      <div className="mb-1.5 flex items-center gap-1.5">
+                        <Badge variant="outline" className="text-[10px]">{w.categories[issue.category]}</Badge>
+                        {tagLabel(issue.tag) !== w.categories[issue.category] && (
+                          <span className="text-[10px] text-zinc-400">{tagLabel(issue.tag)}</span>
+                        )}
+                      </div>
+                      <p className="font-serif text-sm leading-snug">
+                        <span className="text-red-600 line-through decoration-red-400 dark:text-red-400">{issue.quote}</span>
+                        <ArrowRight className="mx-1.5 inline h-3 w-3 text-zinc-400" />
+                        <span className="font-semibold text-green-700 dark:text-green-400">{issue.correction}</span>
+                      </p>
+                      {(isSel || fb.issues.length <= 6) && issue.explanation && (
+                        <p className="mt-1.5 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">{issue.explanation}</p>
+                      )}
+                    </button>
+                  );
+                })}
+                {selected?.kind === "upgrade" && fb.upgrades[selected.index] && (
+                  <div id={`item-upgrade-${selected.index}`} className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/40 p-3 text-sm">
+                    <p className="text-xs text-amber-800 dark:text-amber-300">{w.instead} <span className="font-serif font-semibold">“{fb.upgrades[selected.index].quote}”</span></p>
+                    <p className="mt-1 font-serif font-semibold text-zinc-900 dark:text-zinc-100">
+                      {fb.upgrades[selected.index].suggestions.map((s) => s.text).join(" · ")}
                     </p>
-                    {(isSel || fb.issues.length <= 6) && issue.explanation && (
-                      <p className="mt-1.5 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">{issue.explanation}</p>
-                    )}
-                  </button>
-                );
-              })}
-              {selected?.kind === "upgrade" && fb.upgrades[selected.index] && (
-                <div id={`item-upgrade-${selected.index}`} className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/40 p-3 text-sm">
-                  <p className="text-xs text-amber-800 dark:text-amber-300">{w.instead} <span className="font-serif font-semibold">“{fb.upgrades[selected.index].quote}”</span></p>
-                  <p className="mt-1 font-serif font-semibold text-zinc-900 dark:text-zinc-100">
-                    {fb.upgrades[selected.index].suggestions.map((s) => s.text).join(" · ")}
-                  </p>
-                </div>
-              )}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </TabsContent>

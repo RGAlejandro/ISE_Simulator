@@ -121,6 +121,12 @@ describe("writing phrase bank", () => {
       ["critique", "critique"], ["report", "report"], ["story", "report"],
     ];
     for (const [genre, family] of cases) expect(genreFamily(genre)).toBe(family);
+    // A plain "essay" takes its kind from the task instruction.
+    expect(genreFamily("essay", "Write an argumentative essay for your teacher…")).toBe("argumentative-essay");
+    expect(genreFamily("essay", "Write a descriptive essay about a place…")).toBe("descriptive-essay");
+    expect(genreFamily("essay", "Write a discursive essay weighing up…")).toBe("discursive-essay");
+    expect(genreFamily("Essay", "Write an opinion essay for…")).toBe("argumentative-essay");
+    expect(genreFamily("essay", "Write an essay for your college magazine…")).toBe("discursive-essay");
     for (const g of Object.values(GENRE_GUIDES)) expect(g.sections.length).toBeGreaterThan(0);
     expect(READING_INTO_WRITING_SECTION.phrases.length).toBeGreaterThan(0);
   });

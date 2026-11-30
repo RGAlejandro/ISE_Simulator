@@ -2,14 +2,15 @@ import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/user";
-import { nextReview } from "@/lib/srs";
+import { reviewOutcome } from "@/lib/review-rounds";
 
 const SESSION_KEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 /**
  * Record one spaced-repetition answer. Only the first answer for a word in a
  * session moves it between boxes — retries of missed words within the same
- * session are practice and don't count (nor earn XP).
+ * session are practice and don't count (nor earn XP). A word practised before
+ * it's due (an extra round) only moves if it's missed, and earns no XP.
  */
 export async function POST(req: Request) {
   try {
@@ -37,7 +38,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ box: word.srsBox, dueAt: word.dueAt.toISOString(), counted: false });
     }
 
-    const { box, dueAt } = nextReview(word.srsBox, correct);
+    const { box, dueAt, early } = reviewOutcome(word, correct);
     await prisma.$transaction([
       prisma.savedWord.update({
         where: { id: word.id },
@@ -49,7 +50,8 @@ export async function POST(req: Request) {
           ...(correct ? {} : { lapses: { increment: word.srsBox > 0 ? 1 : 0 } }),
         },
       }),
-      prisma.reviewLog.create({ data: { userId: user.id, wordId: word.id, sessionKey, correct, box } }),
+      // Early practice is logged already claimed, so finishing the round awards it no XP.
+      prisma.reviewLog.create({ data: { userId: user.id, wordId: word.id, sessionKey, correct, box, xpAwarded: early } }),
     ]);
 
     return NextResponse.json({ box, dueAt: dueAt.toISOString(), counted: true });

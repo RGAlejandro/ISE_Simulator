@@ -1,5 +1,5 @@
 import type { ExamLevel, WritingTaskContent, WritingTaskType, WritingCriterionKey } from "@/types";
-import { getLevelSpec } from "./written-exam";
+import { essayKindsFor, getLevelSpec, withEssayKind, type EssayKind } from "./written-exam";
 import { getTranslationLang } from "./vocabulary";
 import { WRITING_ERROR_TAGS, ISSUE_CATEGORIES } from "@/lib/writing";
 
@@ -12,6 +12,24 @@ export function feedbackLanguage(locale: string): string {
 
 const levelName = (level: ExamLevel) => level.replace("ISE_", "ISE ").replace("FOUNDATION", "Foundation");
 
+const ESSAY_GLOSS: Record<EssayKind, string> = {
+  descriptive: "describe a person, place, event or experience vividly",
+  discursive: "balanced: weigh up both sides before concluding",
+  argumentative: "one clear opinion, argued throughout",
+};
+
+/**
+ * Trinity sets a plain "essay" and the instruction says which kind. The kind
+ * is drawn here (the model alone almost always picks argumentative), and the
+ * task must name it, so the candidate and the phrase bank know what to write.
+ */
+export function essayKindRule(level: ExamLevel, genre: string, kind?: EssayKind): string {
+  const kinds = essayKindsFor(level);
+  if (genre.trim().toLowerCase() !== "essay" || kinds.length === 0) return "";
+  const k = kind && kinds.includes(kind) ? kind : (withEssayKind(level, genre).split(" ")[0] as EssayKind);
+  return `\nESSAY KIND: ${k} (${ESSAY_GLOSS[k]}). Name it in the instruction: "Write a ${k} essay…".`;
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // TASK GENERATION
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -21,8 +39,10 @@ export function getWritingTaskPrompt(opts: {
   taskType: WritingTaskType;
   genre: string;
   topic: string;
+  /** For a plain "essay": the kind to set (drawn at random from the level's kinds when not given). */
+  essayKind?: EssayKind;
 }): string {
-  const { level, taskType, genre, topic } = opts;
+  const { level, taskType, genre, topic, essayKind } = opts;
   const spec = getLevelSpec(level);
   const isTask3 = taskType === "READING_INTO_WRITING";
   const limit = isTask3 ? spec.writingWordLimit.riw : spec.writingWordLimit.ew;
@@ -30,13 +50,14 @@ export function getWritingTaskPrompt(opts: {
   const common = `You are an expert item writer for Trinity College London ISE (Integrated Skills in English) Reading & Writing exams.
 Create ONE ${isTask3 ? "Task 3 (Reading into Writing)" : "Task 4 (Extended Writing)"} item for ${levelName(level)} (CEFR ${spec.cefr}).
 
-GENRE: ${genre}
+GENRE: ${genre}${essayKindRule(level, genre, essayKind)}
 SUBJECT AREA (official Trinity ${levelName(level)} topic): ${topic}
 WORD LIMIT: ${limit.min}-${limit.max} words
 
 THE WRITING PROMPT MUST:
 - Read like a real Trinity paper: a short realistic context (who the candidate is writing for, where it will be published or sent, why) followed by the instruction.
 - Make the genre and the reader explicit (e.g. "Write an article for your college magazine…", "Write a formal email to the manager of…") so register and format are clear.
+- Call the text by its GENRE everywhere in the prompt, context included, and never by another format: an essay is never "an article" or "a post", a letter is never "an email" and an email is never "a letter".
 - End with "Write ${limit.min}-${limit.max} words."
 - Come with EXACTLY 3 bullet points the candidate must cover, each requiring a different function (e.g. describe / explain / evaluate / suggest / give your opinion). Bullets are short imperative phrases.
 - Be answerable by a ${spec.cefr} candidate in about ${limit.max} words — specific, not a vague essay title.`;

@@ -34,7 +34,7 @@ test.describe("Auth gating (protected routes)", () => {
     "/official",
     "/official/sample-id",
     "/grammar",
-    "/grammar/sample-id", "/quiz", "/quiz/sample-id",
+    "/grammar/sample-id", "/quiz", "/quiz/sample-id", "/welcome",
   ];
 
   for (const path of PROTECTED) {

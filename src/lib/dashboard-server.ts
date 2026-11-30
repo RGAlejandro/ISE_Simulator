@@ -7,6 +7,7 @@ import { getDailyUsage, isProUser } from "@/lib/user";
 import { getReadiness } from "@/lib/readiness-server";
 import { getStudentAssignments } from "@/lib/teams-server";
 import { firstStep, parseSelfAssessment } from "@/lib/welcome";
+import { canonicalGenre } from "@/lib/writing";
 import type { ExamPlanData } from "@/components/dashboard/exam-plan-card";
 import type { ExamLevel, WritingTaskType } from "@/types";
 import type { ExamModules, Plan, SubscriptionStatus, TargetBand } from "@prisma/client";
@@ -64,15 +65,20 @@ async function getExamPlan(user: {
     }),
     prisma.writingPractice.findMany({
       where: { userId: user.id, level, hiddenAt: null, drafts: { some: {} } },
-      select: { genre: true, taskType: true },
+      select: { genre: true, taskType: true, task: true },
     }),
   ]);
 
   const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
   const reviewDays = new Set(reviewLogs.map((l) => dayKey(l.createdAt)));
 
+  // Older practices use the previous labels ("discursive essay", "formal email or letter").
+  const offered = [...new Set([...spec.writingTypes.riw, ...spec.writingTypes.ew])];
   const genreCounts: Record<string, number> = {};
-  for (const p of practised) genreCounts[p.genre] = (genreCounts[p.genre] ?? 0) + 1;
+  for (const p of practised) {
+    const g = canonicalGenre(p.genre, offered, (p.task as { prompt?: string } | null)?.prompt ?? "");
+    genreCounts[g] = (genreCounts[g] ?? 0) + 1;
+  }
   const task3Count = practised.filter((p) => p.taskType === "READING_INTO_WRITING").length;
   // Alternate task types: whichever has been practised less comes next.
   const suggestedType: WritingTaskType = task3Count < practised.length - task3Count ? "READING_INTO_WRITING" : "EXTENDED_WRITING";

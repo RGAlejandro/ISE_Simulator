@@ -1,13 +1,43 @@
 import { describe, expect, it } from "vitest";
 import {
-  CRITERIA_FOR_TASK, aggregateErrorTags, bandFromScore, buildAnnotatedSegments, cleanTranscription, countInserted, countStruck,
+  CRITERIA_FOR_TASK, aggregateErrorTags, bandFromScore, canonicalGenre, buildAnnotatedSegments, cleanTranscription, countInserted, countStruck,
   countWords, locateQuote, meanScore, reflowLines, sanitizeEvaluation, sanitizeWritingTask, stripStruck,
 } from "@/lib/writing";
+import { getLevelSpec } from "@/lib/prompts/written-exam";
 import type { WritingEvaluation, WritingIssue, WritingUpgrade } from "@/types";
 
 const criteria = (score: unknown) => ({
   readingForWriting: { score, comment: "rfw" }, taskFulfilment: { score, comments: "tf" },
   organisation: { score, comment: "org" }, languageControl: { score, comment: "**lc**" },
+});
+
+describe("writing formats", () => {
+  const C1 = ["article", "essay", "report", "review", "formal letter", "informal letter", "formal email", "informal email"];
+
+  it("offers the Trinity C1 formats: one essay, emails and letters apart", () => {
+    // Regression: ISE III used to list three kinds of essay and "formal email or letter".
+    expect(getLevelSpec("ISE_III").writingTypes.ew).toEqual(C1);
+    expect(getLevelSpec("ISE_III").writingTypes.riw).toEqual(C1);
+    expect(getLevelSpec("ISE_II").writingTypes.ew).toEqual(C1);
+    expect(getLevelSpec("ISE_I").writingTypes.ew).toEqual(C1.filter((g) => g !== "report"));
+    // Foundation keeps its own list.
+    expect(getLevelSpec("ISE_FOUNDATION").writingTypes.ew).toContain("descriptive essay");
+  });
+
+  it("shows older practices under the current labels", () => {
+    expect(canonicalGenre("discursive essay", C1)).toBe("essay");
+    expect(canonicalGenre("Argumentative essay", C1)).toBe("essay");
+    expect(canonicalGenre("article (magazine or online)", C1)).toBe("article");
+    expect(canonicalGenre("formal email or letter", C1, "Write a formal letter to the council.")).toBe("formal letter");
+    expect(canonicalGenre("formal email or letter", C1, "Write a formal email or letter to the manager.")).toBe("formal email");
+    expect(canonicalGenre("informal email or letter", C1)).toBe("informal email");
+    expect(canonicalGenre("report", C1)).toBe("report");
+    // Still offered at that level, or no current equivalent: left as it is.
+    const foundation = getLevelSpec("ISE_FOUNDATION").writingTypes.ew;
+    expect(canonicalGenre("descriptive essay", foundation)).toBe("descriptive essay");
+    expect(canonicalGenre("informal email or letter", ["article"])).toBe("informal email or letter");
+    expect(canonicalGenre("story", C1)).toBe("story");
+  });
 });
 
 describe("scores and words", () => {

@@ -3,7 +3,7 @@
 import { useCallback, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowLeft, ArrowRight, BookOpen, Brain, CheckCircle2, Loader2, PenTool, Repeat, Sparkles, Trophy, Volume2, XCircle,
+  ArrowLeft, ArrowRight, BookOpen, Brain, CheckCircle2, Loader2, PenTool, Plus, Repeat, Sparkles, Trophy, Volume2, XCircle,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ import { WordGame } from "@/components/vocabulary/word-game";
 import { useEnglishTTS } from "@/hooks/use-english-tts";
 import { useI18n } from "@/components/i18n/language-provider";
 import { canGapFill, exerciseForBox } from "@/lib/srs";
+import { EXTRA_NEW } from "@/lib/review-rounds";
 import { cn } from "@/lib/utils";
 
 export interface ReviewCard {
@@ -64,19 +65,55 @@ export function ReviewClient({ cards, stats, nextDueAt }: Props) {
   const [sentences, setSentences] = useState<Record<string, string>>({});
   const [checking, setChecking] = useState(false);
   const [checked, setChecked] = useState<SentenceResult[] | null>(null);
+  /** Extra rounds done on this visit ("Another round"). */
+  const [round, setRound] = useState(0);
+  const [preparing, setPreparing] = useState(false);
 
   const pending = useRef<Promise<unknown>[]>([]);
 
   const onSpeak = useCallback((text: string) => speak(text), [speak]);
 
-  const start = () => {
+  const start = (list: ReviewCard[]) => {
     setSessionKey(crypto.randomUUID().replace(/-/g, ""));
-    setQueue(cards.map((card) => ({ card, retry: false })));
+    setQueue(list.map((card) => ({ card, retry: false })));
     setIndex(0);
     setIntroduced(new Set());
     setFirstTry(new Map());
+    setSentences({});
+    setChecked(null);
     setPhase("session");
   };
+
+  /** Keep going after today's session: a few new words plus a quick pass over recent ones. */
+  const anotherRound = async () => {
+    if (preparing) return;
+    setPreparing(true);
+    try {
+      const res = await fetch("/api/vocabulary/review/extra", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ locale, round }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { cards?: ReviewCard[]; error?: string };
+      if (!res.ok || !data.cards?.length) {
+        show(data.error === "limit" ? r.extraLimit : r.extraError, "error");
+        return;
+      }
+      setRound((n) => n + 1);
+      start(data.cards);
+    } catch {
+      show(r.extraError, "error");
+    } finally {
+      setPreparing(false);
+    }
+  };
+
+  const roundButton = (label: string) => (
+    <Button size="lg" onClick={anotherRound} disabled={preparing} className="w-full gap-2 bg-amber-600 hover:bg-amber-700">
+      {preparing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+      {preparing ? r.preparingRound : label}
+    </Button>
+  );
 
   const finish = async (results: Map<string, boolean>) => {
     setFinishing(true);
@@ -169,6 +206,7 @@ export function ReviewClient({ cards, stats, nextDueAt }: Props) {
               <Brain className="mx-auto h-10 w-10 text-zinc-300" />
               <p className="font-display text-lg font-semibold text-zinc-900 dark:text-zinc-100">{r.noWords}</p>
               <p className="text-sm text-zinc-500">{r.addWordsHint}</p>
+              {roundButton(r.startNewWords)}
               <div className="flex flex-wrap justify-center gap-2">
                 <Link href="/vocabulary/reading"><Button variant="outline" className="gap-1.5"><BookOpen className="h-4 w-4" /> {dict.vocab.reading.title}</Button></Link>
                 <Link href="/writing"><Button variant="outline" className="gap-1.5"><PenTool className="h-4 w-4" /> Writing</Button></Link>
@@ -183,6 +221,10 @@ export function ReviewClient({ cards, stats, nextDueAt }: Props) {
                   {t("vocab.review.nextDue", { date: new Date(nextDueAt).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" }) })}
                 </p>
               )}
+              <div className="space-y-1.5 pt-2">
+                {roundButton(r.keepLearning)}
+                <p className="text-xs text-zinc-500">{t("vocab.review.anotherRoundHint", { n: EXTRA_NEW })}</p>
+              </div>
             </>
           ) : (
             <>
@@ -196,7 +238,7 @@ export function ReviewClient({ cards, stats, nextDueAt }: Props) {
                   </Badge>
                 )}
               </div>
-              <Button size="lg" onClick={start} className="w-full gap-2 bg-amber-600 hover:bg-amber-700">
+              <Button size="lg" onClick={() => start(cards)} className="w-full gap-2 bg-amber-600 hover:bg-amber-700">
                 {r.start} ({cards.length}) <ArrowRight className="h-4 w-4" />
               </Button>
             </>
@@ -225,7 +267,10 @@ export function ReviewClient({ cards, stats, nextDueAt }: Props) {
       <Shell back={r.backToVocab}>
         <div className="space-y-2">
           <div className="flex items-center justify-between text-xs text-zinc-500">
-            <span>{t("vocab.review.progress", { n: index + 1, total: queue.length })}</span>
+            <span className="inline-flex items-center gap-2">
+              {t("vocab.review.progress", { n: index + 1, total: queue.length })}
+              {round > 0 && <Badge variant="outline" className="text-[10px]">{t("vocab.review.extraRound", { n: round })}</Badge>}
+            </span>
             {item.retry && <Badge variant="warning" className="text-[10px]"><Repeat className="h-3 w-3 mr-1" />{g.wrongLabel}</Badge>}
           </div>
           <div className="h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
@@ -283,6 +328,7 @@ export function ReviewClient({ cards, stats, nextDueAt }: Props) {
   // ── Summary + production ─────────────────────────────────────────────────
   const reviewed = queue.filter((q) => !q.retry).map((q) => q.card);
   const correctCount = reviewed.filter((c) => firstTry.get(c.id)).length;
+  const newCount = reviewed.filter((c) => c.box === 0).length;
   const produceWords = [
     ...reviewed.filter((c) => firstTry.get(c.id)),
     ...reviewed.filter((c) => !firstTry.get(c.id)),
@@ -299,6 +345,12 @@ export function ReviewClient({ cards, stats, nextDueAt }: Props) {
             <p className="text-3xl font-bold tabular-nums text-zinc-900 dark:text-zinc-50">{correctCount}/{reviewed.length}</p>
             <p className="text-xs text-zinc-500">{r.firstTry}</p>
           </div>
+          {newCount > 0 && (
+            <div>
+              <p className="text-3xl font-bold tabular-nums text-blue-600 dark:text-blue-400">+{newCount}</p>
+              <p className="text-xs text-zinc-500">{r.newWordsLearned}</p>
+            </div>
+          )}
         </div>
       </section>
 
@@ -355,6 +407,14 @@ export function ReviewClient({ cards, stats, nextDueAt }: Props) {
           )}
         </section>
       )}
+
+      <section className="rounded-2xl border border-amber-200/70 dark:border-amber-900/60 bg-white dark:bg-zinc-900 p-5 sm:p-6 shadow-sm space-y-3 text-center">
+        <div>
+          <h2 className="font-display text-lg font-semibold text-zinc-900 dark:text-zinc-50">{r.keepLearning}</h2>
+          <p className="text-sm text-zinc-500 mt-0.5">{t("vocab.review.anotherRoundHint", { n: EXTRA_NEW })}</p>
+        </div>
+        {roundButton(r.anotherRound)}
+      </section>
 
       <div className="flex flex-col sm:flex-row gap-2">
         <Link href="/vocabulary" className="flex-1"><Button variant="outline" className="w-full">{r.finish}</Button></Link>

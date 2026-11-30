@@ -50,6 +50,7 @@ export interface FirstStep {
 export function firstStep(modules: ExamModulesValue, level: ExamLevel | null, self: SelfAssessment | null): FirstStep {
   const [skill, ...rest] = startingOrder(modules, self);
   const rating = self?.[skill];
-  const selfRated = rating !== undefined && rest.some((s) => (self?.[s] ?? 0) > rating);
+  // Unrated skills count as so-so here too, as in startingOrder.
+  const selfRated = rating !== undefined && rest.some((s) => (self?.[s] ?? 2) > rating);
   return { skill, href: diagnosticHref(skill, level), selfRated };
 }

@@ -3,7 +3,7 @@ import { getCurrentUser, getDailyUsage, isProUser } from "@/lib/user";
 import { prisma } from "@/lib/prisma";
 import { EXAM_LEVELS, FREE_DAILY_LIMIT } from "@/lib/constants";
 import { getLevelSpec } from "@/lib/prompts/written-exam";
-import { aggregateErrorTags, WRITING_TASK_TYPES } from "@/lib/writing";
+import { aggregateErrorTags, canonicalGenre, WRITING_TASK_TYPES } from "@/lib/writing";
 import { WritingHubClient, type LevelOption, type PracticeSummary } from "./writing-hub-client";
 import type { ExamLevel, WritingEvaluation, WritingTaskContent, WritingTaskType } from "@/types";
 
@@ -49,13 +49,16 @@ export default async function WritingPage({
 
   const summaries: PracticeSummary[] = practices.map((p) => {
     const scores = p.drafts.map((d) => d.score);
+    // Older practices use the previous labels ("discursive essay", "formal email or letter").
+    const offered = levels.find((l) => l.value === p.level)?.genres;
+    const task = p.task as unknown as WritingTaskContent;
     return {
       id: p.id,
       level: p.level as ExamLevel,
       taskType: p.taskType as WritingTaskType,
-      genre: p.genre,
+      genre: offered ? canonicalGenre(p.genre, [...offered.READING_INTO_WRITING, ...offered.EXTENDED_WRITING], task.prompt) : p.genre,
       topic: p.topic,
-      title: (p.task as unknown as WritingTaskContent).title,
+      title: task.title,
       versions: p.drafts.length,
       firstScore: scores[0] ?? null,
       lastScore: scores.length > 0 ? scores[scores.length - 1] : null,

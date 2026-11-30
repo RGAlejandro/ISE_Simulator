@@ -1,16 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  ArrowRight, BookOpen, CheckCircle2, Circle, GraduationCap, Loader2, NotebookPen, PenTool, Sparkles, Timer, Trash2,
+  ArrowRight, BookOpen, CheckCircle2, Circle, Dices, GraduationCap, Loader2, NotebookPen, PenTool, Timer, Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/i18n/language-provider";
 import { BAND_STYLES } from "@/components/writing/feedback-view";
+import { Roulette, type Reel } from "@/components/writing/roulette";
 import { bandFromScore, type ErrorTagStat } from "@/lib/writing";
+import { balancedPick, countBy } from "@/lib/writing-roulette";
 import { cn } from "@/lib/utils";
 import type { ExamLevel, WritingTaskType } from "@/types";
 
@@ -50,6 +52,10 @@ interface Props {
 
 type Mode = "exam" | "learn";
 
+/** "Surprise me": the roulette spins and picks, favouring what's been practised least. */
+const RANDOM = "random";
+const isRandom = (choice: string) => choice === RANDOM;
+
 const chip = (active: boolean) =>
   cn(
     "rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
@@ -69,11 +75,20 @@ export function WritingHubClient({
   const [taskType, setTaskType] = useState<WritingTaskType>(initialType ?? "EXTENDED_WRITING");
   const levelOpt = levels.find((l) => l.value === level) ?? levels[0];
   const [genre, setGenre] = useState<string>(
-    initialGenre && levelOpt.genres[initialType ?? "EXTENDED_WRITING"].includes(initialGenre) ? initialGenre : "random",
+    initialGenre && levelOpt.genres[initialType ?? "EXTENDED_WRITING"].includes(initialGenre) ? initialGenre : RANDOM,
   );
-  const [topic, setTopic] = useState("random");
+  const [topic, setTopic] = useState(RANDOM);
   const [mode, setMode] = useState<Mode>("exam");
   const [starting, setStarting] = useState(false);
+  // What the roulette is spinning towards (and a key so each spin remounts it).
+  const [spin, setSpin] = useState<{ id: number; genre: string; topic: string; reels: Reel[] } | null>(null);
+  const [picked, setPicked] = useState<{ genre: string; topic: string } | null>(null);
+  const setupRef = useRef<HTMLElement>(null);
+  // "Create" sits at the bottom of a long card: bring the roulette / loader into view.
+  const showSetup = () => requestAnimationFrame(() => {
+    const box = setupRef.current?.getBoundingClientRect();
+    if (box && box.top < 0) setupRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
   const [error, setError] = useState<string | null>(null);
   const [limitHit, setLimitHit] = useState(!canStart);
   const [practices, setPractices] = useState(initialPractices);
@@ -83,24 +98,45 @@ export function WritingHubClient({
   const chooseLevel = (l: ExamLevel) => {
     setLevel(l);
     const opt = levels.find((x) => x.value === l)!;
-    if (!opt.genres[taskType].includes(genre)) setGenre("random");
-    if (!opt.topics.includes(topic)) setTopic("random");
+    if (!opt.genres[taskType].includes(genre)) setGenre(RANDOM);
+    if (!opt.topics.includes(topic)) setTopic(RANDOM);
   };
 
   const chooseType = (tt: WritingTaskType) => {
     setTaskType(tt);
-    if (!levelOpt.genres[tt].includes(genre)) setGenre("random");
+    if (!levelOpt.genres[tt].includes(genre)) setGenre(RANDOM);
   };
 
-  const start = async () => {
-    if (starting) return;
-    setStarting(true);
+  // Past practices at this level: "Surprise me" and the roulette favour what's been written least.
+  const atLevel = practices.filter((p) => p.level === level);
+  const genreCounts = countBy(atLevel.map((p) => p.genre));
+  const topicCounts = countBy(atLevel.map((p) => p.topic));
+
+  const start = () => {
+    if (starting || spin) return;
     setError(null);
+    const g = isRandom(genre) ? balancedPick(genres, genreCounts) : genre;
+    const tp = isRandom(topic) ? balancedPick(levelOpt.topics, topicCounts) : topic;
+    if (isRandom(genre) || isRandom(topic)) {
+      const reels: Reel[] = [];
+      if (isRandom(genre)) reels.push({ label: w.rouletteFormat, options: genres, target: g });
+      if (isRandom(topic)) reels.push({ label: w.rouletteTopic, options: levelOpt.topics, target: tp });
+      setSpin({ id: Date.now(), genre: g, topic: tp, reels });
+      showSetup();
+      return;
+    }
+    showSetup();
+    void create(g, tp);
+  };
+
+  const create = async (g: string, tp: string) => {
+    setStarting(true);
+    setPicked({ genre: g, topic: tp });
     try {
       const res = await fetch("/api/writing", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ level, taskType, genre, topic }),
+        body: JSON.stringify({ level, taskType, genre: g, topic: tp }),
       });
       const data = await res.json();
       if (res.status === 429) {
@@ -144,15 +180,26 @@ export function WritingHubClient({
 
         <div className="grid gap-6 lg:grid-cols-3">
           {/* Setup */}
-          <section className="lg:col-span-2 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 sm:p-7 shadow-sm">
-            {starting ? (
-              <div className="flex flex-col items-center justify-center gap-4 py-16 text-center">
+          <section ref={setupRef} className="lg:col-span-2 flex flex-col scroll-mt-20 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 sm:p-7 shadow-sm">
+            {spin && !starting ? (
+              <Roulette
+                key={spin.id}
+                reels={spin.reels}
+                resultLabel={w.rouletteResult}
+                onDone={() => {
+                  setSpin(null);
+                  void create(spin.genre, spin.topic);
+                }}
+              />
+            ) : starting ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-4 py-16 text-center">
                 <div className="relative">
                   <PenTool className="h-10 w-10 text-blue-500 animate-pulse" />
                   <Loader2 className="absolute -right-3 -bottom-2 h-5 w-5 animate-spin text-blue-600" />
                 </div>
                 <div className="space-y-1">
                   <p className="font-display text-lg font-semibold text-zinc-900 dark:text-zinc-50">{w.generating}</p>
+                  {picked && <p className="text-sm font-medium text-blue-700 dark:text-blue-300">{picked.genre} · {picked.topic}</p>}
                   {taskType === "READING_INTO_WRITING" && <p className="text-sm text-zinc-500">{w.generatingTask3}</p>}
                 </div>
               </div>
@@ -214,9 +261,9 @@ export function WritingHubClient({
                 <div className="space-y-3">
                   <p className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">{w.genreLabel}</p>
                   <div className="flex flex-wrap gap-2">
-                    {["random", ...genres].map((g) => (
+                    {[RANDOM, ...genres].map((g) => (
                       <button key={g} type="button" onClick={() => setGenre(g)} aria-pressed={genre === g} className={chip(genre === g)}>
-                        {g === "random" ? <span className="inline-flex items-center gap-1"><Sparkles className="h-3 w-3" /> {w.surpriseMe}</span> : g}
+                        <ChoiceLabel value={g} surprise={w.surpriseMe} />
                       </button>
                     ))}
                   </div>
@@ -225,12 +272,13 @@ export function WritingHubClient({
                 <div className="space-y-3">
                   <p className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">{w.topicLabel}</p>
                   <div className="flex flex-wrap gap-2">
-                    {["random", ...levelOpt.topics].map((tp) => (
+                    {[RANDOM, ...levelOpt.topics].map((tp) => (
                       <button key={tp} type="button" onClick={() => setTopic(tp)} aria-pressed={topic === tp} className={chip(topic === tp)}>
-                        {tp === "random" ? <span className="inline-flex items-center gap-1"><Sparkles className="h-3 w-3" /> {w.surpriseMe}</span> : tp}
+                        <ChoiceLabel value={tp} surprise={w.surpriseMe} />
                       </button>
                     ))}
                   </div>
+                  {(isRandom(genre) || isRandom(topic)) && <p className="text-xs text-zinc-500">{w.randomHint}</p>}
                 </div>
 
                 <div className="space-y-3">
@@ -402,4 +450,10 @@ export function WritingHubClient({
       </div>
     </div>
   );
+}
+
+/** Chip text: "Surprise me" (the roulette) gets an icon. */
+function ChoiceLabel({ value, surprise }: { value: string; surprise: string }) {
+  if (value === RANDOM) return <span className="inline-flex items-center gap-1"><Dices className="h-3 w-3" /> {surprise}</span>;
+  return <>{value}</>;
 }

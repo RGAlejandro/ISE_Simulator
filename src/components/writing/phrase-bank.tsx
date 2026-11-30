@@ -7,6 +7,8 @@ import type { WritingTaskType } from "@/types";
 
 interface Props {
   genre: string;
+  /** The task instruction: tells a plain "essay" apart (descriptive, discursive, argumentative). */
+  taskText?: string;
   taskType: WritingTaskType;
   strings: { phraseBank: string; structure: string; register: string };
   /** Insert a phrase at the editor cursor. */
@@ -14,8 +16,8 @@ interface Props {
 }
 
 /** Learning-mode sidebar: genre structure, register and functional phrases (tap to insert). */
-export function PhraseBank({ genre, taskType, strings, onInsert }: Props) {
-  const guide = GENRE_GUIDES[genreFamily(genre)];
+export function PhraseBank({ genre, taskText, taskType, strings, onInsert }: Props) {
+  const guide = GENRE_GUIDES[genreFamily(genre, taskText)];
   const sections = useMemo(
     () => (taskType === "READING_INTO_WRITING" ? [READING_INTO_WRITING_SECTION, ...guide.sections] : guide.sections),
     [guide, taskType],

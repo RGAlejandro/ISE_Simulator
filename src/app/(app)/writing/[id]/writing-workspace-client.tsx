@@ -357,6 +357,7 @@ export function WritingWorkspaceClient({
                 <div className="rounded-2xl border border-blue-200/70 dark:border-blue-900/60 bg-white dark:bg-zinc-900 p-4">
                   <PhraseBank
                     genre={genre}
+                    taskText={task.prompt}
                     taskType={taskType}
                     strings={{ phraseBank: w.phraseBank, structure: w.structure, register: w.register }}
                     onInsert={inputKind === "typed" || source === "photo" ? insertPhrase : undefined}

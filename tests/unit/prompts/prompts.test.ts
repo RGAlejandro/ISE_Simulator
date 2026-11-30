@@ -307,6 +307,21 @@ describe("writing prompts", () => {
   it("writes Task 3 and Task 4 items", () => {
     expect(getWritingTaskPrompt({ level: "ISE_III", taskType: "READING_INTO_WRITING", genre: "article", topic: "Bees" })).toContain("Task 3");
     expect(getWritingTaskPrompt({ level: "ISE_I", taskType: "EXTENDED_WRITING", genre: "email", topic: "Holidays" })).toContain("Task 4");
+    // A plain "essay": the instruction must say which kind, from the kinds of the level.
+    const essay = getWritingTaskPrompt({ level: "ISE_III", taskType: "EXTENDED_WRITING", genre: "essay", topic: "Lifestyles", essayKind: "discursive" });
+    expect(essay).toContain("ESSAY KIND: discursive (balanced");
+    expect(essay).toContain('"Write a discursive essay…"');
+    expect(getWritingTaskPrompt({ level: "ISE_III", taskType: "EXTENDED_WRITING", genre: "essay", topic: "Lifestyles" })).toMatch(/ESSAY KIND: (descriptive|discursive|argumentative)/);
+    // ISE I has no argumentative essays: an unknown kind for the level is drawn again.
+    for (let i = 0; i < 10; i++) {
+      expect(getWritingTaskPrompt({ level: "ISE_I", taskType: "EXTENDED_WRITING", genre: "essay", topic: "Travel", essayKind: "argumentative" })).toMatch(/ESSAY KIND: (descriptive|discursive) /);
+    }
+    expect(written.withEssayKind("ISE_III", "essay", () => 0.99)).toBe("argumentative essay");
+    expect(written.withEssayKind("ISE_IV", "essay", () => 0)).toBe("discursive essay");
+    expect(written.withEssayKind("ISE_III", "report")).toBe("report");
+    expect(written.withEssayKind("ISE_FOUNDATION", "essay")).toBe("essay");
+    expect(getWritingTaskPrompt({ level: "ISE_III", taskType: "EXTENDED_WRITING", genre: "formal letter", topic: "Lifestyles" })).not.toContain("ESSAY KIND");
+    expect(getWritingTaskPrompt({ level: "ISE_FOUNDATION", taskType: "EXTENDED_WRITING", genre: "essay", topic: "Food" })).not.toContain("ESSAY KIND");
   });
 
   it("marks with the register guide, the text and the previous scores", () => {

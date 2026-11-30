@@ -32,9 +32,19 @@ export function phraseForInsert(phrase: string): string {
     .trim();
 }
 
-/** Map a Trinity genre label ("formal email or letter", "essay", …) to its guide. */
-export function genreFamily(genre: string): GenreFamily {
+/**
+ * Map a Trinity genre label ("formal email", "essay", …) to its guide. A plain
+ * "essay" takes its kind from the task instruction ("Write an argumentative
+ * essay…"), discursive when it doesn't say.
+ */
+export function genreFamily(genre: string, taskText = ""): GenreFamily {
   const g = genre.toLowerCase();
+  if (g.trim() === "essay") {
+    const t = taskText.toLowerCase();
+    if (/\bargumentative\b|\bopinion essay\b/.test(t)) return "argumentative-essay";
+    if (/\bdescriptive\b/.test(t)) return "descriptive-essay";
+    return "discursive-essay";
+  }
   if (g.includes("descriptive")) return "descriptive-essay";
   if (g.includes("argumentative")) return "argumentative-essay";
   if (g.includes("discursive") || g === "essay") return "discursive-essay";
