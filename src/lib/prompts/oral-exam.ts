@@ -120,6 +120,11 @@ function pickSubjectArea(level: ExamLevel): string {
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
+/** The official Conversation subject areas at a level (the exam picks one). */
+export function conversationSubjectAreas(level: ExamLevel): readonly string[] {
+  return levelConfig[level].conversationSubjectAreas;
+}
+
 export function getOralExaminerSystemPrompt(level: ExamLevel, personaId?: string | null): string {
   const config = levelConfig[level];
   const persona = getPersona(personaId);

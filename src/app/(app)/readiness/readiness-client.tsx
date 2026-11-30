@@ -1,41 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/i18n/language-provider";
 import { ActionList, Methodology, OutOfScopeNote, ReadinessHero, SkillMeters, WeakestCriteria } from "@/components/readiness/readiness-parts";
+import { ProgressTabs } from "@/components/readiness/progress-tabs";
 import { TrajectoryChart } from "@/components/readiness/trajectory-chart";
 import { NotebookHeader, NotebookPage, PenNote, Section } from "@/components/notebook/notebook";
+import { ProGate } from "@/components/notebook/pro-gate";
 import type { ReadinessReport } from "@/lib/readiness";
 
 interface Props {
   levelLabel: string | null;
   report: ReadinessReport | null;
   isPro: boolean;
-}
-
-/** Pro gate: the breakdown renders blurred behind an upgrade prompt for free users. */
-function ProGate({ isPro, children }: { isPro: boolean; children: React.ReactNode }) {
-  const { dict } = useI18n();
-  if (isPro) return <>{children}</>;
-  return (
-    <div className="relative">
-      <div className="pointer-events-none select-none blur-[6px]" aria-hidden>
-        {children}
-      </div>
-      <div className="absolute inset-0 grid place-items-start justify-center pt-24">
-        <div className="max-w-sm border-y-2 border-ink bg-paper px-6 py-5 text-center">
-          <Lock className="mx-auto h-5 w-5 text-ink-soft" />
-          <p className="mt-2 font-display text-lg font-semibold text-ink">{dict.readiness.lockedTitle}</p>
-          <p className="mt-1 text-sm text-ink-soft">{dict.readiness.lockedBody}</p>
-          <Button asChild className="mt-4">
-            <Link href="/pricing">{dict.readiness.upgrade}</Link>
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
 }
 
 export function ReadinessClient({ levelLabel, report, isPro }: Props) {
@@ -46,6 +24,7 @@ export function ReadinessClient({ levelLabel, report, isPro }: Props) {
   return (
     <div className="flex-1 bg-paper">
       <NotebookPage className="pb-16">
+        <ProgressTabs active="readiness" />
         <NotebookHeader
           eyebrow={levelLabel ?? undefined}
           title={<>{r.title} <span className="marker-underline italic">{r.titleAccent}</span></>}
@@ -68,7 +47,7 @@ export function ReadinessClient({ levelLabel, report, isPro }: Props) {
               </div>
             </Section>
 
-            <ProGate isPro={isPro}>
+            <ProGate isPro={isPro} title={r.lockedTitle} body={r.lockedBody} cta={r.upgrade}>
               <Section n={2} title={r.skillsTitle}>
                 <p className="-mt-3 mb-2 max-w-2xl text-sm text-ink-soft">{r.skillsSubtitle}</p>
                 <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_20rem]">

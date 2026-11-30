@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useI18n } from "@/components/i18n/language-provider";
-import { ChevronRight, FileText, Lock, Mic, PenTool, Trash2, Upload } from "lucide-react";
+import { ArrowRight, ChevronRight, FileText, Lock, Mic, PenTool, Trash2, Upload } from "lucide-react";
 import { Sparkline } from "@/components/admin/sparkline";
 import { ExamCountdown, ExamGoalForm, GoalSummary, ReadOnlyContext, TodayItems, WeekPlan, type ExamPlanData } from "@/components/dashboard/exam-plan-card";
 import { ReadinessCard } from "@/components/dashboard/readiness-card";
@@ -13,6 +13,7 @@ import type { StudentAssignment } from "@/lib/teams-server";
 import type { ReadinessReport } from "@/lib/readiness";
 import { cn } from "@/lib/utils";
 import { bandFromScore } from "@/lib/writing";
+import { SPRINT_BANNER_DAYS } from "@/lib/exam-sprint";
 import type { FirstStep } from "@/lib/welcome";
 import type { UserUsage } from "@/types";
 
@@ -226,6 +227,24 @@ export function DashboardClient({ user, isPro, recentExams, totalExams, stats, u
           aside={<ExamCountdown data={examPlan} onEdit={readOnly ? undefined : () => setEditingGoal(true)} />}
         />
 
+        {!readOnly && plan && plan.daysLeft >= 0 && plan.daysLeft <= SPRINT_BANNER_DAYS && (
+          <Link
+            href="/exam-plan"
+            className="group mb-8 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-y-2 border-ink bg-marker/25 px-4 py-4"
+          >
+            <span className="min-w-0">
+              <span className="block font-display text-xl font-semibold text-ink">
+                {plan.daysLeft === 0 ? dict.sprint.banner.today : plan.daysLeft === 1 ? dict.sprint.banner.tomorrow : t("sprint.banner.days", { n: plan.daysLeft })}
+              </span>
+              <span className="block text-sm text-ink-soft">{dict.sprint.banner.body}</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink">
+              {dict.sprint.banner.cta}
+              <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
+            </span>
+          </Link>
+        )}
+
         {!readOnly && editingGoal && (
           <Section title={dict.goal.change}>
             <ExamGoalForm data={examPlan} onCancel={() => setEditingGoal(false)} />
@@ -267,7 +286,12 @@ export function DashboardClient({ user, isPro, recentExams, totalExams, stats, u
             n={num("readiness")}
             eyebrow={readiness.levelLabel}
             title={nb.readiness}
-            action={readOnly ? undefined : <InkLink href="/readiness">{nb.readinessLink}</InkLink>}
+            action={readOnly ? undefined : (
+              <span className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                <InkLink href="/readiness/diagnosis">{dict.diagnosis.tabDiagnosis}</InkLink>
+                <InkLink href="/readiness">{nb.readinessLink}</InkLink>
+              </span>
+            )}
           >
             <ReadinessCard report={readiness.report} />
           </Section>

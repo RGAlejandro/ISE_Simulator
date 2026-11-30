@@ -48,6 +48,8 @@ model User {
   orgMemberships      OrgMember[]
   assignmentsMade     Assignment[]         @relation("AssignmentCreator")
   teamLessons         TeamLesson[]
+  learnerReports      LearnerReport[]
+  examSheets          ExamSheet[]
 
   @@index([clerkId])
 }
@@ -733,4 +735,34 @@ model TeamLesson {
   createdBy   User         @relation(fields: [createdById], references: [id], onDelete: Cascade)
 
   @@index([orgId, createdAt])
+}
+
+/// AI diagnosis written from the learner's marked work (LearnerReport in lib/learner-profile). Kept as a history.
+model LearnerReport {
+  id        String     @id @default(cuid())
+  userId    String
+  level     ExamLevel?
+  locale    String
+  /// Marked attempts it was written from: more evidence since then means it's out of date.
+  evidence  Int
+  content   Json
+  createdAt DateTime   @default(now())
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+/// AI part of the last-minute cheat sheet (ExamSheet in lib/exam-sprint): rules for the learner's mistakes, C1 phrases, likely Topic questions.
+model ExamSheet {
+  id        String    @id @default(cuid())
+  userId    String
+  level     ExamLevel
+  locale    String
+  /// The Topic notes it was written for (empty when there were none).
+  topic     String    @db.Text
+  content   Json
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
 }

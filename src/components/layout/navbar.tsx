@@ -67,6 +67,7 @@ export function Navbar({ isAdmin = false, isPro }: NavbarProps) {
       ];
   const more: NavLink[] = isSignedIn
     ? [
+        { href: "/exam-plan", label: t("sprint.navLabel") },
         { href: "/teams", label: t("nav.teams") },
         { href: "/tips", label: t("nav.tips") },
         { href: "/pricing", label: t("nav.pricing") },
