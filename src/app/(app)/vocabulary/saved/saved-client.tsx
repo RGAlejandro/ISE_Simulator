@@ -21,11 +21,12 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { WordDetailsDialog } from "@/components/vocabulary/word-details-dialog";
+import { MultiListPicker } from "@/components/vocabulary/multi-list-picker";
 import { LEVEL_COLORS } from "@/components/vocabulary/flashcard";
 import { useEnglishTTS } from "@/hooks/use-english-tts";
 import { useToast } from "@/components/ui/toaster";
 import { useI18n } from "@/components/i18n/language-provider";
-import { ArrowLeft, Plus, Volume2, Info, Trash2, MoreVertical, BookOpen, Loader2, Sparkles, Search, X } from "lucide-react";
+import { ArrowLeft, Plus, Volume2, Info, Trash2, MoreVertical, BookOpen, Loader2, Sparkles, Search, X, Layers } from "lucide-react";
 import type { CefrBand } from "@/lib/prompts/vocabulary";
 import type { SavedWordData, VocabularyListData } from "@/types";
 
@@ -72,6 +73,7 @@ export function SavedClient({ initialLists, initialWords }: Props) {
   const [words, setWords] = useState(initialWords);
   const [activeListId, setActiveListId] = useState<string | "all" | "_unfiled">("all");
   const [createOpen, setCreateOpen] = useState(false);
+  const [multiOpen, setMultiOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newEmoji, setNewEmoji] = useState("📚");
   const [newColor, setNewColor] = useState("blue");
@@ -136,6 +138,8 @@ export function SavedClient({ initialLists, initialWords }: Props) {
   }, []);
 
   const unfiledCount = useMemo(() => words.filter((w) => w.listId === null).length, [words]);
+  /** Lists with words (the unfiled words count as one): mixing needs at least two. */
+  const studyableLists = lists.filter((l) => l.wordCount > 0).length + (unfiledCount > 0 ? 1 : 0);
 
   const createList = async () => {
     if (!newName.trim()) return;
@@ -303,6 +307,12 @@ export function SavedClient({ initialLists, initialWords }: Props) {
                   </button>
                 )}
               </label>
+              {studyableLists >= 2 && (
+                <Button variant="outline" onClick={() => setMultiOpen(true)} className="gap-2 shrink-0">
+                  <Layers className="h-4 w-4" />
+                  {dict.vocab.multiStudy.open}
+                </Button>
+              )}
               <Button onClick={() => setCreateOpen(true)} className="gap-2 shrink-0">
                 <Plus className="h-4 w-4" />
                 New list
@@ -598,6 +608,8 @@ export function SavedClient({ initialLists, initialWords }: Props) {
           </div>
         </DialogContent>
       </Dialog>
+
+      {multiOpen && <MultiListPicker open onOpenChange={setMultiOpen} lists={lists} unfiledCount={unfiledCount} />}
 
       {detailsWord && (
         <WordDetailsDialog

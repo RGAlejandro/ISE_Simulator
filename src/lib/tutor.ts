@@ -4,7 +4,7 @@
  * and every field is re-validated here and again on the server that saves it.
  */
 
-export const TUTOR_DATA_KEYS = ["readiness", "attempts", "writingErrors", "vocabulary", "photos", "video"] as const;
+export const TUTOR_DATA_KEYS = ["readiness", "attempts", "writingErrors", "vocabulary", "photos", "video", "documents"] as const;
 export type TutorDataKey = (typeof TUTOR_DATA_KEYS)[number];
 
 export const PRACTICE_MODULES = [

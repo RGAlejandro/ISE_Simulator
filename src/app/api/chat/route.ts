@@ -7,11 +7,18 @@ import { isProUser, incrementUsage, consumeAiAssist } from "@/lib/user";
 import { FREE_CHAT_DAILY_LIMIT } from "@/lib/constants";
 import { buildTutorSnapshot } from "@/lib/tutor-context";
 import { buildTutorConversation, getTutorSystemPrompt } from "@/lib/prompts/tutor";
-import { MAX_TUTOR_PHOTOS, sanitizeTutorResponse, type TutorAction } from "@/lib/tutor";
+import { MAX_TUTOR_PHOTOS, sanitizeTutorResponse, type TutorAction, type TutorDataKey } from "@/lib/tutor";
 import { extractPhotoLists, photoListActions, photoListSummary, sanitizePhotoListMode, unreadableNote } from "@/lib/photo-lists";
 import { findYouTubeUrl, readYouTubeVideo, videoListAction, videoMessage, videoSummaryForTutor } from "@/lib/video-lists";
+import { documentError } from "@/lib/documents";
+import { readDocument } from "@/lib/documents-server";
+import {
+  MAX_CONVERSATION_MESSAGES, MAX_STORED_CHARS, contextMessages, documentsContext,
+  type MessageMeta, type StoredDocument, type StoredMessage,
+} from "@/lib/tutor-history";
+import { loadConversation, saveExchange } from "@/lib/tutor-history-server";
 
-// Defensive caps on the prompt we build from client-provided history
+// Defensive caps on the prompt we build from client-provided history (Free plan only)
 const MAX_HISTORY_MESSAGES = 20;
 const MAX_MESSAGE_CHARS = 2000;
 
@@ -30,6 +37,17 @@ const LISTS_READY: Record<string, string> = {
   en: "I've read your photos. Check the words below and create the list with one click.",
   fr: "J'ai lu vos photos. Vérifiez les mots ci-dessous et créez la liste en un clic.",
 };
+/** Added to the reply when one of the documents couldn't be read. */
+const DOC_UNREADABLE: Record<string, string> = {
+  es: "No he podido leer uno de los documentos (puede estar dañado o protegido). Si lo necesitas, guárdalo de nuevo como PDF o Word y vuelve a adjuntarlo.",
+  en: "I couldn't read one of the documents (it may be damaged or protected). If you need it, save it again as PDF or Word and attach it once more.",
+  fr: "Je n'ai pas pu lire l'un des documents (il est peut-être endommagé ou protégé). Si besoin, réenregistrez-le en PDF ou Word et joignez-le à nouveau.",
+};
+const DOC_ERRORS = {
+  count: "Up to 2 documents per message.",
+  type: "Unsupported document. Use PDF, Word (.docx) or plain text.",
+  size: "Document too large (max 10 MB).",
+} as const;
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 /** Gemini's inline-data request cap is ~20 MB. */
 const MAX_PHOTOS_TOTAL = 18 * 1024 * 1024;
@@ -64,6 +82,19 @@ interface ChatMessage {
   content: string;
 }
 
+interface ChatInput {
+  /** Free plan: the conversation, kept by the browser. */
+  messages: ChatMessage[];
+  /** Pro: the new message; the conversation itself is on the server. */
+  message: string | null;
+  conversationId: string | null;
+  photos: File[];
+  documents: File[];
+  locale: string;
+}
+
+type TutorResult = { message: string; actions: TutorAction[]; usedData: TutorDataKey[] } | { error: string; status: number };
+
 function cleanHistory(raw: unknown): ChatMessage[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -72,18 +103,33 @@ function cleanHistory(raw: unknown): ChatMessage[] {
     .map((m) => ({ role: m.role, content: m.content.slice(0, MAX_MESSAGE_CHARS) }));
 }
 
-/** JSON for text-only messages; multipart when the Pro tutor gets photos. */
-async function readRequest(req: NextRequest): Promise<{ messages: ChatMessage[]; photos: File[]; locale: string } | null> {
+const str = (v: unknown) => (typeof v === "string" ? v : null);
+
+/** JSON for text-only messages; multipart when the Pro tutor gets photos or documents. */
+async function readRequest(req: NextRequest): Promise<ChatInput | null> {
   const type = req.headers.get("content-type") ?? "";
   try {
     if (type.includes("multipart/form-data")) {
       const form = await req.formData();
-      const messages = cleanHistory(JSON.parse(String(form.get("messages") ?? "[]")));
-      const photos = form.getAll("photos").filter((f): f is File => f instanceof File);
-      return { messages, photos, locale: String(form.get("locale") ?? "es") };
+      const files = (name: string) => form.getAll(name).filter((f): f is File => f instanceof File);
+      return {
+        messages: cleanHistory(JSON.parse(String(form.get("messages") ?? "[]"))),
+        message: str(form.get("message")),
+        conversationId: str(form.get("conversationId")) || null,
+        photos: files("photos"),
+        documents: files("documents"),
+        locale: String(form.get("locale") ?? "es"),
+      };
     }
     const body = await req.json();
-    return { messages: cleanHistory(body?.messages), photos: [], locale: typeof body?.locale === "string" ? body.locale : "es" };
+    return {
+      messages: cleanHistory(body?.messages),
+      message: str(body?.message),
+      conversationId: str(body?.conversationId) || null,
+      photos: [],
+      documents: [],
+      locale: typeof body?.locale === "string" ? body.locale : "es",
+    };
   } catch {
     return null;
   }
@@ -107,10 +153,7 @@ export async function POST(req: NextRequest) {
   }
 
   const input = await readRequest(req);
-  if (!input || input.messages.length === 0 || input.messages[input.messages.length - 1].role !== "user") {
-    return NextResponse.json({ error: "No messages provided" }, { status: 400 });
-  }
-  const { messages, photos, locale } = input;
+  if (!input) return NextResponse.json({ error: "No messages provided" }, { status: 400 });
 
   const user = await prisma.user.findUnique({
     where: { clerkId },
@@ -118,97 +161,18 @@ export async function POST(req: NextRequest) {
   }).catch(() => null);
   if (!user) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
-  const isPro = isProUser(user);
+  if (isProUser(user)) return proChat(user.id, input);
 
-  // ── Pro: personal tutor with the learner's own data (and optional photos) ──
-  if (isPro) {
-    if (photos.length > 0) {
-      const err = photoError(photos);
-      if (err) return NextResponse.json({ error: err }, { status: 400 });
-      if (!(await consumeAiAssist(user.id, true))) {
-        return NextResponse.json({ error: "Daily limit for AI helpers reached. Try again tomorrow." }, { status: 429 });
-      }
-    }
-    try {
-      const snapshot = await buildTutorSnapshot(user.id);
-      const system = getTutorSystemPrompt(snapshot, { locale, photoCount: photos.length });
-      const conversation = buildTutorConversation(messages, photos.length);
-
-      // A YouTube link: the app watches the video (Gemini), then the tutor answers from what it found.
-      const videoUrl = photos.length === 0 ? findYouTubeUrl(lastUserMessage(messages)) : null;
-      if (videoUrl) {
-        if (!(await consumeAiAssist(user.id, true))) {
-          return NextResponse.json({ error: "Daily limit for AI helpers reached. Try again tomorrow." }, { status: 429 });
-        }
-        const video = await readYouTubeVideo(videoUrl, { instruction: lastUserMessage(messages), level: snapshot.goal.level, locale });
-        if (video.failed) {
-          return NextResponse.json({ message: videoMessage(video.busy ? "busy" : "unavailable", locale), actions: [], usedData: ["video"] });
-        }
-        const raw = await generateChatJSON(
-          getTutorSystemPrompt(snapshot, { locale, photoCount: 0, videoSummary: videoSummaryForTutor(video) }),
-          conversation,
-          { temperature: 0.4 },
-        ).catch((err) => {
-          console.error("Tutor video reply error:", err);
-          return null;
-        });
-        const tutor = sanitizeTutorResponse(raw);
-        const listActions = videoListAction(video, (raw as { videoList?: unknown } | null)?.videoList, lastUserMessage(messages));
-        const actions: TutorAction[] = [...listActions, ...tutor.actions.filter((a) => a.type !== "create_vocab_list")];
-        const reply = tutor.reply || (listActions.length > 0 ? videoMessage("ready", locale) : video.summary);
-        const usedData = tutor.usedData.includes("video") ? tutor.usedData : [...tutor.usedData, "video" as const];
-        return NextResponse.json({ message: reply, actions, usedData });
-      }
-
-      if (photos.length === 0) {
-        const tutor = sanitizeTutorResponse(await generateChatJSON(system, conversation, { temperature: 0.5, prefer: "gemini" }));
-        if (!tutor.reply && tutor.actions.length === 0) {
-          return NextResponse.json({ error: "Failed to generate response" }, { status: 502 });
-        }
-        return NextResponse.json({ message: tutor.reply, actions: tutor.actions, usedData: tutor.usedData });
-      }
-
-      // Photos: each one is read into its own word list, in parallel. Then the tutor
-      // replies from what was read (text only, fast) and just picks the grouping.
-      // Photos with no vocabulary on them (an essay, an exercise) go to the tutor as images.
-      const files = await Promise.all(
-        photos.map(async (p) => ({ data: Buffer.from(await p.arrayBuffer()).toString("base64"), mimeType: p.type })),
-      );
-      const lastUser = [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
-      const lists = await extractPhotoLists(files, { instruction: lastUser, level: snapshot.goal.level });
-      const raw = lists.some((l) => l.words.length > 0)
-        ? await generateChatJSON(
-            getTutorSystemPrompt(snapshot, { locale, photoCount: photos.length, photoSummary: photoListSummary(lists) }),
-            conversation,
-            { temperature: 0.4 },
-          ).catch((err) => {
-            console.error("Tutor photo reply error:", err);
-            return null;
-          })
-        : await geminiGenerateChatJSONWithFiles(system, conversation, files, { temperature: 0.3, timeoutMs: 30_000 }).catch((err) => {
-            console.error("Tutor photo reply error:", err);
-            return null;
-          });
-      const tutor = sanitizeTutorResponse(raw);
-      const listActions = photoListActions(lists, sanitizePhotoListMode((raw as { photoLists?: unknown } | null)?.photoLists), locale);
-      const actions: TutorAction[] = [...listActions, ...tutor.actions.filter((a) => a.type !== "create_vocab_list")];
-      // The tutor already explains unread photos (they're in its context); add the note only if it didn't answer.
-      const reply = tutor.reply
-        || [listActions.length > 0 ? LISTS_READY[locale] ?? LISTS_READY.es : "", unreadableNote(lists, locale)].filter(Boolean).join("\n\n");
-      if (!reply && actions.length === 0) {
-        return NextResponse.json({ error: "Failed to generate response" }, { status: 502 });
-      }
-      const usedData = tutor.usedData.includes("photos") ? tutor.usedData : [...tutor.usedData, "photos" as const];
-      return NextResponse.json({ message: reply, actions, usedData });
-    } catch (err) {
-      console.error("Tutor chat error:", err);
-      return NextResponse.json({ error: "Failed to generate response" }, { status: 500 });
-    }
+  // ── Free: general English assistant, no access to personal data ──
+  const { messages } = input;
+  if (messages.length === 0 || messages[messages.length - 1].role !== "user") {
+    return NextResponse.json({ error: "No messages provided" }, { status: 400 });
   }
-
-  // ── Free: general English assistant (unchanged), no access to personal data ──
-  if (photos.length > 0) {
+  if (input.photos.length > 0) {
     return NextResponse.json({ error: "Photos are part of the Pro personal tutor.", code: "photosPro", upsell: true }, { status: 403 });
+  }
+  if (input.documents.length > 0) {
+    return NextResponse.json({ error: "Documents are part of the Pro personal tutor.", code: "documentsPro", upsell: true }, { status: 403 });
   }
   if (findYouTubeUrl(lastUserMessage(messages))) {
     return NextResponse.json({ error: "YouTube videos are part of the Pro personal tutor.", code: "videoPro", upsell: true }, { status: 403 });
@@ -244,4 +208,155 @@ export async function POST(req: NextRequest) {
     console.error("Chat API error:", err);
     return NextResponse.json({ error: "Failed to generate response" }, { status: 500 });
   }
+}
+
+/**
+ * Pro: personal tutor with the learner's own data, photos, documents and
+ * YouTube videos. The conversation is loaded from the database (never taken
+ * from the browser) and each exchange is saved to it.
+ */
+async function proChat(userId: string, input: ChatInput): Promise<NextResponse> {
+  const { photos, documents: docFiles, locale } = input;
+  const text = (input.message ?? lastUserMessage(input.messages)).trim().slice(0, MAX_STORED_CHARS);
+  if (!text && photos.length === 0 && docFiles.length === 0) {
+    return NextResponse.json({ error: "No messages provided" }, { status: 400 });
+  }
+  if (photos.length > 0) {
+    const err = photoError(photos);
+    if (err) return NextResponse.json({ error: err }, { status: 400 });
+  }
+  const docErr = documentError(docFiles);
+  if (docErr) return NextResponse.json({ error: DOC_ERRORS[docErr] }, { status: 400 });
+
+  let previous: StoredMessage[] = [];
+  let conversationId: string | null = null;
+  if (input.conversationId) {
+    const conv = await loadConversation(userId, input.conversationId);
+    if (!conv) return NextResponse.json({ error: "Conversation not found.", code: "conversationGone" }, { status: 404 });
+    if (conv.messages.length + 2 > MAX_CONVERSATION_MESSAGES) {
+      return NextResponse.json({ error: "This conversation is full. Start a new one.", code: "conversationFull" }, { status: 409 });
+    }
+    previous = conv.messages;
+    conversationId = conv.id;
+  }
+
+  if ((photos.length > 0 || docFiles.length > 0) && !(await consumeAiAssist(userId, true))) {
+    return NextResponse.json({ error: "Daily limit for AI helpers reached. Try again tomorrow." }, { status: 429 });
+  }
+
+  try {
+    const docs = (await Promise.all(docFiles.map(readDocument))).filter((d): d is StoredDocument => d !== null);
+    if (docFiles.length > 0 && docs.length === 0) {
+      return NextResponse.json({ error: DOC_UNREADABLE[locale] ?? DOC_UNREADABLE.es, code: "documentUnreadable" }, { status: 422 });
+    }
+    const userMeta: MessageMeta | null = photos.length > 0 || docs.length > 0
+      ? { ...(photos.length > 0 ? { photos: photos.length } : {}), ...(docs.length > 0 ? { documents: docs } : {}) }
+      : null;
+    const thread: StoredMessage[] = [...previous, { role: "user", content: text, meta: userMeta }];
+
+    const result = await tutorReply(userId, {
+      text,
+      messages: contextMessages(thread),
+      documents: documentsContext(thread) || undefined,
+      photos,
+      locale,
+    });
+    if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status });
+
+    const usedData: TutorDataKey[] = docs.length > 0 && !result.usedData.includes("documents") ? [...result.usedData, "documents"] : result.usedData;
+    const message = [result.message, docs.length < docFiles.length ? DOC_UNREADABLE[locale] ?? DOC_UNREADABLE.es : ""].filter(Boolean).join("\n\n");
+
+    // A failed save mustn't cost the learner the answer they're waiting for.
+    let saved: { id: string; title: string } | null = null;
+    try {
+      saved = await saveExchange(userId, conversationId, { content: text, meta: userMeta }, {
+        content: message,
+        meta: { ...(result.actions.length ? { actions: result.actions } : {}), ...(usedData.length ? { usedData } : {}) },
+      });
+    } catch (err) {
+      console.error("[tutor-history] Couldn't save the exchange:", err);
+    }
+    return NextResponse.json({
+      message,
+      actions: result.actions,
+      usedData,
+      conversationId: saved?.id ?? conversationId,
+      title: saved?.title ?? null,
+    });
+  } catch (err) {
+    console.error("Tutor chat error:", err);
+    return NextResponse.json({ error: "Failed to generate response" }, { status: 500 });
+  }
+}
+
+/** The tutor's answer: from a YouTube video, from photos, or plain text (documents go in its context). */
+async function tutorReply(
+  userId: string,
+  { text, messages, documents, photos, locale }: { text: string; messages: ChatMessage[]; documents?: string; photos: File[]; locale: string },
+): Promise<TutorResult> {
+  const snapshot = await buildTutorSnapshot(userId);
+  const system = getTutorSystemPrompt(snapshot, { locale, photoCount: photos.length, documents });
+  const conversation = buildTutorConversation(messages, photos.length);
+
+  // A YouTube link: the app watches the video (Gemini), then the tutor answers from what it found.
+  const videoUrl = photos.length === 0 ? findYouTubeUrl(text) : null;
+  if (videoUrl) {
+    if (!(await consumeAiAssist(userId, true))) {
+      return { error: "Daily limit for AI helpers reached. Try again tomorrow.", status: 429 };
+    }
+    const video = await readYouTubeVideo(videoUrl, { instruction: text, level: snapshot.goal.level, locale });
+    if (video.failed) {
+      return { message: videoMessage(video.busy ? "busy" : "unavailable", locale), actions: [], usedData: ["video"] };
+    }
+    const raw = await generateChatJSON(
+      getTutorSystemPrompt(snapshot, { locale, photoCount: 0, videoSummary: videoSummaryForTutor(video), documents }),
+      conversation,
+      { temperature: 0.4 },
+    ).catch((err) => {
+      console.error("Tutor video reply error:", err);
+      return null;
+    });
+    const tutor = sanitizeTutorResponse(raw);
+    const listActions = videoListAction(video, (raw as { videoList?: unknown } | null)?.videoList, text);
+    const actions: TutorAction[] = [...listActions, ...tutor.actions.filter((a) => a.type !== "create_vocab_list")];
+    const reply = tutor.reply || (listActions.length > 0 ? videoMessage("ready", locale) : video.summary);
+    const usedData = tutor.usedData.includes("video") ? tutor.usedData : [...tutor.usedData, "video" as const];
+    return { message: reply, actions, usedData };
+  }
+
+  if (photos.length === 0) {
+    const tutor = sanitizeTutorResponse(await generateChatJSON(system, conversation, { temperature: 0.5, prefer: "gemini" }));
+    if (!tutor.reply && tutor.actions.length === 0) return { error: "Failed to generate response", status: 502 };
+    return { message: tutor.reply, actions: tutor.actions, usedData: tutor.usedData };
+  }
+
+  // Photos: each one is read into its own word list, in parallel. Then the tutor
+  // replies from what was read (text only, fast) and just picks the grouping.
+  // Photos with no vocabulary on them (an essay, an exercise) go to the tutor as images.
+  const files = await Promise.all(
+    photos.map(async (p) => ({ data: Buffer.from(await p.arrayBuffer()).toString("base64"), mimeType: p.type })),
+  );
+  const lists = await extractPhotoLists(files, { instruction: text, level: snapshot.goal.level });
+  const raw = lists.some((l) => l.words.length > 0)
+    ? await generateChatJSON(
+        getTutorSystemPrompt(snapshot, { locale, photoCount: photos.length, photoSummary: photoListSummary(lists), documents }),
+        conversation,
+        { temperature: 0.4 },
+      ).catch((err) => {
+        console.error("Tutor photo reply error:", err);
+        return null;
+      })
+    : await geminiGenerateChatJSONWithFiles(system, conversation, files, { temperature: 0.3, timeoutMs: 30_000 }).catch((err) => {
+        console.error("Tutor photo reply error:", err);
+        return null;
+      });
+  const tutor = sanitizeTutorResponse(raw);
+  const listActions = photoListActions(lists, sanitizePhotoListMode((raw as { photoLists?: unknown } | null)?.photoLists), locale);
+  const actions: TutorAction[] = [...listActions, ...tutor.actions.filter((a) => a.type !== "create_vocab_list")];
+  // The tutor already explains unread photos (they're in its context); add the note only if it didn't answer.
+  const reply = tutor.reply
+    || [listActions.length > 0 ? LISTS_READY[locale] ?? LISTS_READY.es : "", unreadableNote(lists, locale)].filter(Boolean).join("\n\n");
+  if (!reply && actions.length === 0) return { error: "Failed to generate response", status: 502 };
+  const usedData = tutor.usedData.includes("photos") ? tutor.usedData : [...tutor.usedData, "photos" as const];
+  return { message: reply, actions, usedData };
 }

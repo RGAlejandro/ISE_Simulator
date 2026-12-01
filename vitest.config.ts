@@ -13,6 +13,8 @@ export default defineConfig({
   resolve: {
     alias: { "@": path.resolve(__dirname, "src") },
   },
+  // Components render in tests too (tests/unit/components): the React 17+ JSX runtime, as in Next.
+  esbuild: { jsx: "automatic" },
   test: {
     environment: "node",
     include: ["tests/unit/**/*.test.ts"],

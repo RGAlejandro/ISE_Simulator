@@ -5,12 +5,15 @@ vi.mock("@/lib/readiness-server", () => ({ getReadiness: vi.fn(), loadReadinessE
 vi.mock("@/lib/teams-server", () => ({ getStudentAssignments: vi.fn() }));
 vi.mock("@/lib/srs-server", () => ({ getReviewQueue: vi.fn() }));
 vi.mock("@/lib/user", async (orig) => ({ ...(await orig<typeof import("@/lib/user")>()), getDailyUsage: vi.fn() }));
+vi.mock("@/lib/history-server", () => ({ loadActivityStats: vi.fn(), loadRecentExams: vi.fn() }));
+vi.mock("@/lib/exam-sprint-server", () => ({ getSprintActivity: vi.fn() }));
 
 import { db, resetDb } from "../helpers/prisma";
 import { getReadiness, loadReadinessEvidence } from "@/lib/readiness-server";
 import { getStudentAssignments } from "@/lib/teams-server";
 import { getReviewQueue } from "@/lib/srs-server";
-import { getDailyUsage } from "@/lib/user";
+import { loadActivityStats, loadRecentExams } from "@/lib/history-server";
+import { getSprintActivity } from "@/lib/exam-sprint-server";
 import { computeReadiness } from "@/lib/readiness";
 import { loadDashboardData } from "@/lib/dashboard-server";
 import { buildTutorSnapshot } from "@/lib/tutor-context";
@@ -26,17 +29,28 @@ const report = () => computeReadiness(
   { now },
 );
 
-function emptyDashboardQueries() {
-  for (const m of ["writtenExam", "oralExam"]) {
-    db(m, "findMany").mockResolvedValue([]);
-    db(m, "count").mockResolvedValue(0);
-  }
+const DAY = 86_400_000;
+const stats = (over: Partial<Awaited<ReturnType<typeof loadActivityStats>>> = {}) => ({
+  avgScore: null, bestScore: null, streak: 0, activity14: [], last7Count: 0, evaluatedCount: 0, totalExams: 0, ...over,
+});
+const row = (id: string, over: Record<string, unknown> = {}) => ({
+  id, type: "written" as const, level: "ISE_III", status: "EVALUATED", score: 70, createdAt: now.toISOString(), ...over,
+});
+
+/** The week plan's queries with nothing done yet. */
+function emptyWeekQueries() {
+  for (const m of ["writtenExam", "oralExam", "writingDraft", "readingSession"]) db(m, "count").mockResolvedValue(0);
+  db("reviewLog", "findMany").mockResolvedValue([]);
+  db("writingDraft", "findFirst").mockResolvedValue(null);
+  db("writingDraft", "findMany").mockResolvedValue([]);
+  db("writingPractice", "findMany").mockResolvedValue([]);
 }
 
 beforeEach(() => {
   resetDb();
   vi.clearAllMocks();
-  vi.mocked(getDailyUsage).mockResolvedValue({ writtenCount: 0 } as never);
+  vi.mocked(loadActivityStats).mockResolvedValue(stats());
+  vi.mocked(loadRecentExams).mockResolvedValue([]);
   vi.mocked(getStudentAssignments).mockResolvedValue([]);
   vi.mocked(getReviewQueue).mockResolvedValue({ due: 3, newLeft: 5, total: 8, reviewedToday: true });
 });
@@ -44,17 +58,34 @@ beforeEach(() => {
 describe("dashboard data", () => {
   it("works for a brand-new learner with no goal and no evidence", async () => {
     vi.mocked(getReadiness).mockResolvedValue({ level: null, report: null });
-    emptyDashboardQueries();
     const d = await loadDashboardData(user());
     expect(d.examPlan.goal).toBeNull();
     expect(d.examPlan.plan).toBeNull();
     expect(d.readiness).toBeNull();
-    expect(d.stats).toMatchObject({ avgScore: null, bestScore: null, streak: 0, evaluatedCount: 0, last7Count: 0 });
-    expect(d.stats.activity14).toHaveLength(14);
+    expect(d.stats).toMatchObject({ avgScore: null, bestScore: null, streak: 0 });
+    expect(d).toMatchObject({ totalExams: 0, recentExams: [], unfinished: [] });
     expect(d.isPro).toBe(false);
+    expect(loadActivityStats).toHaveBeenCalledWith("u1", expect.any(Date));
   });
 
-  it("builds the week plan, scores, streak and recent exams", async () => {
+  it("offers only the exams left halfway in the last two days, never a live session", async () => {
+    vi.mocked(getReadiness).mockResolvedValue({ level: null, report: null });
+    vi.mocked(loadActivityStats).mockResolvedValue(stats({ streak: 3, totalExams: 9 }));
+    vi.mocked(loadRecentExams).mockResolvedValue([
+      row("w1", { status: "IN_PROGRESS" }),
+      row("o1", { type: "oral", status: "IN_PROGRESS", live: true }),
+      row("w2"),
+      row("w3", { status: "IN_PROGRESS", createdAt: new Date(now.getTime() - 3 * DAY).toISOString() }),
+    ]);
+    const d = await loadDashboardData(user(), now);
+    expect(d.unfinished.map((e) => e.id)).toEqual(["w1"]);
+    expect(d.recentExams).toHaveLength(4);
+    expect(d.totalExams).toBe(9);
+    expect(d.stats).not.toHaveProperty("totalExams");
+    expect(d.stats.streak).toBe(3);
+  });
+
+  it("builds the week plan", async () => {
     vi.mocked(getReadiness).mockResolvedValue({ level: "ISE_III", report: report() });
     const examDate = new Date(now.getTime() + 10 * 86_400_000);
     db("writingDraft", "count").mockResolvedValue(1);
@@ -67,14 +98,6 @@ describe("dashboard data", () => {
     db("writingPractice", "findMany").mockResolvedValue([
       { genre: "article", taskType: "READING_INTO_WRITING" }, { genre: "essay", taskType: "EXTENDED_WRITING" }, { genre: "essay", taskType: "EXTENDED_WRITING" },
     ]);
-    db("writtenExam", "findMany")
-      .mockResolvedValueOnce([{ id: "w1", mode: "READING", level: "ISE_III", status: "EVALUATED", score: 70, createdAt: now }])
-      .mockResolvedValueOnce([{ score: 70 }])
-      .mockResolvedValueOnce([{ createdAt: now }]);
-    db("oralExam", "findMany")
-      .mockResolvedValueOnce([{ id: "o1", level: "ISE_III", status: "EVALUATED", overallScore: 60, createdAt: new Date(now.getTime() - 1000) }])
-      .mockResolvedValueOnce([{ overallScore: 60 }])
-      .mockResolvedValueOnce([{ createdAt: new Date(now.getTime() - 86_400_000) }]);
 
     const d = await loadDashboardData(user({ plan: "ADMIN", examDate, examLevel: "ISE_III", examModules: "READING_WRITING" }));
     expect(d.isPro).toBe(true);
@@ -85,21 +108,29 @@ describe("dashboard data", () => {
     expect(plan.wroteToday).toEqual({ practiceId: "p1", genre: "article" });
     expect(plan.suggestion.taskType).toBe("READING_INTO_WRITING");
     expect(plan.writingScores).toEqual([1.5, 2]);
-    expect(d.stats).toMatchObject({ avgScore: 65, bestScore: 70, streak: 2, evaluatedCount: 2 });
-    expect(d.recentExams.map((e) => e.id)).toEqual(["w1", "o1"]);
-    expect(d.recentExams[0]).toMatchObject({ type: "written", reading: true });
+    // Ten days out the exam plan is in the header, but the weekly targets are still the plan here.
+    expect(plan.sprint).toBeNull();
+    expect(getSprintActivity).not.toHaveBeenCalled();
     expect(d.readiness?.levelLabel).toBe("ISE III (C1)");
+  });
+
+  it("swaps the weekly targets for the exam plan's checklist in the last week", async () => {
+    vi.mocked(getReadiness).mockResolvedValue({ level: "ISE_III", report: report() });
+    emptyWeekQueries();
+    vi.mocked(getSprintActivity).mockResolvedValue({ mock: true, topic: false, writing: false, listening: false, mistakes: false, vocabulary: false });
+    const examDate = new Date(now.getTime() + 5 * DAY);
+    const d = await loadDashboardData(user({ examDate, examLevel: "ISE_III", examModules: "READING_WRITING" }));
+    const sprint = d.examPlan.plan!.sprint!;
+    expect(sprint.stage).toBe("rehearsal");
+    expect(getSprintActivity).toHaveBeenCalledWith("u1", examDate);
+    expect(sprint.items.map((i) => [i.task, i.done])).toEqual([
+      ["mock", true], ["writing", false], ["mistakes", false], ["vocabulary", false],
+    ]);
   });
 
   it("drops writing and the mock for a Speaking & Listening goal", async () => {
     vi.mocked(getReadiness).mockResolvedValue({ level: null, report: null });
-    emptyDashboardQueries();
-    db("writingDraft", "count").mockResolvedValue(0);
-    db("reviewLog", "findMany").mockResolvedValue([]);
-    db("readingSession", "count").mockResolvedValue(0);
-    db("writingDraft", "findFirst").mockResolvedValue(null);
-    db("writingDraft", "findMany").mockResolvedValue([]);
-    db("writingPractice", "findMany").mockResolvedValue([]);
+    emptyWeekQueries();
     const d = await loadDashboardData(user({ examDate: new Date(now.getTime() + 20 * 86_400_000), examLevel: "ISE_II", examModules: "SPEAKING_LISTENING" }));
     const keys = d.examPlan.plan!.targets.map((t) => t.key);
     expect(keys).not.toContain("writing");

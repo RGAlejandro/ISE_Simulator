@@ -20,15 +20,15 @@ test.describe("Mobile responsive — public pages", () => {
   }
 
   test("mobile menu toggle opens nav drawer on landing", async ({ page, isMobile, viewport }) => {
-    // Drawer toggle only exists at viewport < md (768px). iPad portrait (810w) hides it.
-    test.skip(!isMobile || (viewport?.width ?? 0) >= 768, "Mobile drawer only renders below md breakpoint");
+    // Drawer toggle only exists at viewport < lg (1024px): phones and iPad portrait (810w).
+    test.skip(!isMobile || (viewport?.width ?? 0) >= 1024, "Mobile drawer only renders below lg breakpoint");
     await page.goto("/");
 
     // Toggle menu button (aria-label / lucide Menu icon)
     await page.getByRole("button", { name: /Toggle menu/i }).click();
 
-    // Mobile drawer (md:hidden) reveals links — scope to the drawer, not the hidden desktop nav
-    const drawer = page.locator("header .md\\:hidden").last();
+    // Mobile drawer (lg:hidden) reveals links — scope to the drawer, not the hidden desktop nav
+    const drawer = page.locator("header .lg\\:hidden").last();
     await expect(drawer.getByText(/Pricing|Precios|Tarifs/).first()).toBeVisible();
   });
 

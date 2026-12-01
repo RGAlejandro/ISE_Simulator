@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_WEAKEST_FIRST,
   pdfSafe,
   sanitizeSheet,
   sheetMistakes,
+  sprintOnDashboard,
   sprintPlan,
   sprintStage,
   sprintWindows,
+  weakestFirst,
   type SprintActivity,
 } from "@/lib/exam-sprint";
 import { errorOverview, type ProfileDraft } from "@/lib/learner-profile";
@@ -24,6 +27,22 @@ describe("exam sprint stages and windows", () => {
       rehearsalSince: new Date("2026-11-25T00:00:00Z"),
       eveSince: new Date("2026-12-01T00:00:00Z"),
     });
+  });
+});
+
+describe("exam sprint on the dashboard", () => {
+  it("replaces the week plan only in the last week, when its boxes can be ticked", () => {
+    expect((["early", "rehearsal", "eve", "examDay", "past"] as const).map(sprintOnDashboard)).toEqual([false, true, true, false, false]);
+  });
+
+  it("orders the skills from the lowest chance of passing", () => {
+    const skills = [
+      { skill: "reading" as const, pPass: 0.9 },
+      { skill: "writing" as const, pPass: 0.2 },
+      { skill: "listening" as const, pPass: 0.5 },
+    ];
+    expect(weakestFirst({ skills })).toEqual(["writing", "listening", "reading"]);
+    expect(weakestFirst(null)).toEqual(DEFAULT_WEAKEST_FIRST);
   });
 });
 

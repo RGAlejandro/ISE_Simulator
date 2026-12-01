@@ -3,9 +3,14 @@ import { prisma } from "@/lib/prisma";
 import { getLevelSpec } from "@/lib/prompts/written-exam";
 import { getReviewQueue } from "@/lib/srs-server";
 import { daysUntil, leastPractisedGenre, phaseFor, startOfWeek, weeklyTargets } from "@/lib/study-plan";
-import { getDailyUsage, isProUser } from "@/lib/user";
+import { isProUser } from "@/lib/user";
 import { getReadiness } from "@/lib/readiness-server";
 import { getStudentAssignments } from "@/lib/teams-server";
+import { sprintOnDashboard, sprintPlan, sprintStage, weakestFirst } from "@/lib/exam-sprint";
+import { getSprintActivity } from "@/lib/exam-sprint-server";
+import { loadActivityStats, loadRecentExams } from "@/lib/history-server";
+import { unfinishedExams } from "@/lib/history";
+import type { ReadinessReport } from "@/lib/readiness";
 import { firstStep, parseSelfAssessment } from "@/lib/welcome";
 import { canonicalGenre } from "@/lib/writing";
 import type { ExamPlanData } from "@/components/dashboard/exam-plan-card";
@@ -13,21 +18,12 @@ import type { ExamLevel, WritingTaskType } from "@/types";
 import type { ExamModules, Plan, SubscriptionStatus, TargetBand } from "@prisma/client";
 
 /**
- * Everything the learner dashboard shows, for one user. Shared by /dashboard
- * (the learner's own) and the admin's read-only learner profile.
+ * Countdown + weekly plan data; only queried once the learner has set an exam
+ * date. In the last week the exam plan's checklist replaces the weekly targets.
  */
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-function startOfDayUTC(d: Date) {
-  const x = new Date(d);
-  x.setUTCHours(0, 0, 0, 0);
-  return x;
-}
-
-/** Countdown + weekly plan data; only queried once the learner has set an exam date. */
 async function getExamPlan(user: {
   id: string; examDate: Date | null; examLevel: ExamLevel | null; examModules: ExamModules; targetBand: TargetBand;
-}): Promise<ExamPlanData> {
+}, readiness: Promise<{ report: ReadinessReport | null }>): Promise<ExamPlanData> {
   const levels = EXAM_LEVELS.map((l) => ({ value: l.value as ExamLevel, label: `${l.label} (${l.cefr})` }));
   const focus = { examModules: user.examModules, targetBand: user.targetBand, examLevel: user.examLevel };
   if (!user.examDate || !user.examLevel) return { goal: null, focus, levels, plan: null };
@@ -87,6 +83,14 @@ async function getExamPlan(user: {
 
   const daysLeft = daysUntil(user.examDate, now);
   const phase = phaseFor(daysLeft);
+  const stage = sprintStage(daysLeft);
+  const examDate = user.examDate;
+  const sprint = sprintOnDashboard(stage)
+    ? await Promise.all([getSprintActivity(user.id, examDate), readiness]).then(([activity, r]) => ({
+        stage,
+        items: sprintPlan({ modules: user.examModules, level, weakestFirst: weakestFirst(r.report), activity }),
+      }))
+    : null;
 
   return {
     goal: { examDate: user.examDate.toISOString().slice(0, 10), examLevel: level },
@@ -113,6 +117,7 @@ async function getExamPlan(user: {
       writingScores: firstDrafts.map((d) => d.score).reverse(),
       genresCovered: [...allGenres].filter((g) => genreCounts[g]).length,
       genresTotal: allGenres.size,
+      sprint,
     },
   };
 }
@@ -130,107 +135,36 @@ type DashboardUser = {
   subscription?: { status: SubscriptionStatus; currentPeriodEnd: Date | null } | null;
 };
 
-export async function loadDashboardData(user: DashboardUser) {
-  const [usage, examPlan, readiness, assignments] = await Promise.all([
-    getDailyUsage(user.id),
-    getExamPlan(user),
-    getReadiness(user.id),
+/**
+ * Everything the learner dashboard shows, for one user. Shared by /dashboard
+ * (the learner's own) and the admin's read-only learner profile.
+ */
+export async function loadDashboardData(user: DashboardUser, now = new Date()) {
+  const readinessP = getReadiness(user.id);
+  const [examPlan, readiness, assignments, stats, recentExams] = await Promise.all([
+    getExamPlan(user, readinessP),
+    readinessP,
     getStudentAssignments(user.id),
+    loadActivityStats(user.id, now),
+    loadRecentExams(user.id),
   ]);
   const readinessLevel = EXAM_LEVELS.find((l) => l.value === readiness.level);
-  const now = new Date();
-  const since14 = new Date(now.getTime() - 14 * DAY_MS);
-
-  const [recentWritten, recentOral, totalWritten, totalOral, scoredWritten, scoredOral, activity14] = await Promise.all([
-    prisma.writtenExam.findMany({
-      where: { userId: user.id, hiddenAt: null },
-      orderBy: { createdAt: "desc" },
-      take: 5,
-    }),
-    prisma.oralExam.findMany({
-      where: { userId: user.id, hiddenAt: null },
-      orderBy: { createdAt: "desc" },
-      take: 5,
-    }),
-    prisma.writtenExam.count({ where: { userId: user.id, hiddenAt: null } }),
-    prisma.oralExam.count({ where: { userId: user.id, hiddenAt: null } }),
-    prisma.writtenExam.findMany({
-      where: { userId: user.id, hiddenAt: null, score: { not: null } },
-      select: { score: true },
-    }),
-    prisma.oralExam.findMany({
-      where: { userId: user.id, hiddenAt: null, overallScore: { not: null } },
-      select: { overallScore: true },
-    }),
-    prisma.writtenExam.findMany({
-      where: { userId: user.id, hiddenAt: null, createdAt: { gte: since14 } },
-      select: { createdAt: true },
-    }).then(async writtens => {
-      const orals = await prisma.oralExam.findMany({
-        where: { userId: user.id, hiddenAt: null, createdAt: { gte: since14 } },
-        select: { createdAt: true },
-      });
-      return [...writtens, ...orals];
-    }),
-  ]);
-
-  // 14-day activity buckets
-  const buckets: { date: string; count: number }[] = [];
-  for (let i = 13; i >= 0; i--) {
-    buckets.push({ date: startOfDayUTC(new Date(now.getTime() - i * DAY_MS)).toISOString().slice(0, 10), count: 0 });
-  }
-  for (const e of activity14) {
-    const k = startOfDayUTC(e.createdAt).toISOString().slice(0, 10);
-    const b = buckets.find(x => x.date === k);
-    if (b) b.count++;
-  }
-
-  // Streak: consecutive days w/ activity, from today backwards
-  let streak = 0;
-  for (let i = buckets.length - 1; i >= 0; i--) {
-    if (buckets[i].count > 0) streak++;
-    else break;
-  }
-
-  const allScores = [
-    ...scoredWritten.map(w => w.score!),
-    ...scoredOral.map(o => o.overallScore!),
-  ];
-  const avgScore = allScores.length > 0 ? allScores.reduce((a, b) => a + b, 0) / allScores.length : null;
-  const bestScore = allScores.length > 0 ? Math.max(...allScores) : null;
-
-  const recentExams = [
-    ...recentWritten.map(e => ({
-      id: e.id, type: "written" as const, reading: e.mode === "READING", level: e.level, status: e.status,
-      score: e.score, createdAt: e.createdAt.toISOString(),
-    })),
-    ...recentOral.map(e => ({
-      id: e.id, type: "oral" as const, level: e.level, status: e.status,
-      score: e.overallScore, createdAt: e.createdAt.toISOString(),
-    })),
-  ]
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-    .slice(0, 5);
+  const { totalExams, ...rest } = stats;
 
   return {
     user: { name: user.name, email: user.email, plan: user.plan },
-    usage: usage,
-    recentExams: recentExams,
-    totalExams: totalWritten + totalOral,
+    /** Shown on the admin's learner profile; the learner finds them in My progress › History. */
+    recentExams,
+    /** Exams left halfway in the last days: offered in "Today". */
+    unfinished: unfinishedExams(recentExams, now),
+    totalExams,
     levels: EXAM_LEVELS as unknown as Array<{ value: string; label: string; cefr: string; color: string }>,
     isPro: isProUser(user),
-    examPlan: examPlan,
+    examPlan,
     firstStep: firstStep(user.examModules, user.examLevel, parseSelfAssessment(user.selfAssessment)),
-    assignments: assignments,
+    assignments,
     readiness: readiness.report && readinessLevel ? { report: readiness.report, levelLabel: `${readinessLevel.label} (${readinessLevel.cefr})` } : null,
-    stats: {
-        avgScore,
-        bestScore,
-        streak,
-        activity14: buckets,
-        last7Count: buckets.slice(-7).reduce((a, b) => a + b.count, 0),
-        evaluatedCount: allScores.length,
-      },
+    stats: rest,
   };
 }
 

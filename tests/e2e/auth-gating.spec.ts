@@ -10,6 +10,7 @@ import { test, expect } from "@playwright/test";
 test.describe("Auth gating (protected routes)", () => {
   const PROTECTED = [
     "/dashboard",
+    "/vocabulary/study?lists=sampleid01,unfiled",
     "/exam/written/sample-id",
     "/exam/oral/setup",
     "/results/sample-id",
@@ -24,6 +25,10 @@ test.describe("Auth gating (protected routes)", () => {
     "/writing/sample-id",
     "/exam/oral/live/sample-id",
     "/readiness",
+    "/readiness/diagnosis",
+    "/readiness/history",
+    "/readiness/history?type=written&page=2",
+    "/exam-plan",
     "/teams",
     "/teams/sample-id",
     "/teams/join/ABCDEFGH",
@@ -101,6 +106,26 @@ test.describe("Auth gating (personal tutor)", () => {
     });
     expect([401, 403, 404, 307, 308].includes(res.status()), `status ${res.status()}`).toBeTruthy();
   });
+
+  test("unauth multipart POST /api/chat with a document is rejected", async ({ request }) => {
+    const res = await request.post("/api/chat", {
+      multipart: {
+        message: "Correct my essay",
+        documents: { name: "essay.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF") },
+      },
+      maxRedirects: 0,
+    });
+    expect([401, 403, 404, 307, 308].includes(res.status()), `status ${res.status()}`).toBeTruthy();
+  });
+
+  // Saved conversations: nobody reads or deletes them without a session.
+  for (const [method, path] of [["GET", "/api/chat/conversations"], ["GET", "/api/chat/conversations/sample-id"], ["DELETE", "/api/chat/conversations/sample-id"]] as const) {
+    test(`unauth ${method} ${path} is rejected`, async ({ request }) => {
+      const res = await request.fetch(path, { method, maxRedirects: 0 });
+      expect([401, 403, 404, 307, 308].includes(res.status()), `status ${res.status()}`).toBeTruthy();
+      expect(await res.text()).not.toContain('"messages"');
+    });
+  }
 
   test("unauth POST /api/vocabulary/lists/bulk is rejected", async ({ request }) => {
     const res = await request.post("/api/vocabulary/lists/bulk", {

@@ -4,7 +4,11 @@ import { useRef, useState, useEffect } from "react";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/components/ui/button";
-import { Sparkles, Send, Loader2, MessageSquare, SpellCheck, BookOpen, Layers, GraduationCap, BarChart3, Camera, Target, ImagePlus, X, RotateCcw, Crown, SquarePlay } from "lucide-react";
+import {
+  Sparkles, Send, Loader2, MessageSquare, SpellCheck, BookOpen, Layers, GraduationCap, BarChart3, Camera, Target, Paperclip, X,
+  RotateCcw, Crown, SquarePlay, FileText, History, Trash2,
+} from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/i18n/language-provider";
 import { RichText } from "@/components/chat/rich-text";
@@ -12,8 +16,13 @@ import { PracticeAction, SetGoalAction, UsedDataChips, VocabListGroup } from "@/
 import { findYouTubeUrl } from "@/lib/youtube";
 import { downscaleImage } from "@/lib/image-resize";
 import { MAX_TUTOR_PHOTOS, type TutorAction, type TutorDataKey } from "@/lib/tutor";
+import { DOCUMENT_ACCEPT, MAX_DOCUMENT_BYTES, MAX_TUTOR_DOCUMENTS, documentKind } from "@/lib/documents";
+import { HISTORY_DAYS, restoreFreeChat, type ClientMessage } from "@/lib/tutor-history";
+import type { ConversationSummary } from "@/lib/tutor-history-server";
 
 const MAX_PHOTOS = MAX_TUTOR_PHOTOS;
+/** Free plan: the current conversation, kept in this browser for a day. */
+const FREE_CHAT_KEY = "ise-chat-free";
 
 interface Message {
   role: "user" | "assistant";
@@ -22,7 +31,20 @@ interface Message {
   usedData?: TutorDataKey[];
   /** Object URLs of the photos attached to a user message (display only). */
   photos?: string[];
+  /** Photos of a reopened conversation (the images themselves aren't kept). */
+  photoCount?: number;
+  /** Names of the documents attached to a user message. */
+  documents?: string[];
 }
+
+const fromClient = (m: ClientMessage): Message => ({
+  role: m.role,
+  content: m.content,
+  actions: m.actions,
+  usedData: m.usedData,
+  photoCount: m.photoCount,
+  documents: m.documents,
+});
 
 interface Pending {
   file: File;
@@ -34,15 +56,25 @@ interface Props {
   firstName: string | null;
   /** Opened from "Create a list from photos": prefill the request and highlight the photo button. */
   startWithPhotos: boolean;
+  /** Pro: saved conversations, newest first. */
+  conversations: ConversationSummary[];
+  /** Pro: the conversation the page opens with. */
+  initialConversation: { id: string; messages: ClientMessage[] } | null;
 }
 
-export function ChatClient({ isPro, firstName, startWithPhotos }: Props) {
+export function ChatClient({ isPro, firstName, startWithPhotos, conversations: initialList, initialConversation }: Props) {
   const { t, dict, locale } = useI18n();
   const c = dict.chat;
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [messages, setMessages] = useState<Message[]>(() => initialConversation?.messages.map(fromClient) ?? []);
+  const [conversationId, setConversationId] = useState<string | null>(initialConversation?.id ?? null);
+  const [conversations, setConversations] = useState(initialList);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [opening, setOpening] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [input, setInput] = useState(startWithPhotos ? c.suggestionsPro.photos.prompt : "");
   const [photos, setPhotos] = useState<Pending[]>([]);
-  const [loading, setLoading] = useState<null | "text" | "photos" | "video">(null);
+  const [docs, setDocs] = useState<File[]>([]);
+  const [loading, setLoading] = useState<null | "text" | "photos" | "video" | "documents">(null);
   const [notice, setNotice] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -57,14 +89,54 @@ export function ChatClient({ isPro, firstName, startWithPhotos }: Props) {
     if (started) bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading, started]);
 
-  function addPhotos(list: FileList | null) {
+  // Free: bring back today's conversation after a reload (Pro keeps it on the server).
+  useEffect(() => {
+    if (isPro) return;
+    try {
+      const saved = restoreFreeChat(window.localStorage.getItem(FREE_CHAT_KEY));
+      if (saved) setMessages(saved);
+    } catch {
+      /* storage unavailable */
+    }
+  }, [isPro]);
+
+  useEffect(() => {
+    if (isPro || messages.length === 0) return;
+    try {
+      const state = { savedAt: Date.now(), messages: messages.map((m) => ({ role: m.role, content: m.content })) };
+      window.localStorage.setItem(FREE_CHAT_KEY, JSON.stringify(state));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [isPro, messages]);
+
+  /** Keep the address on the open conversation, so a reload comes back to it. */
+  function showInUrl(id: string | null) {
+    window.history.replaceState(null, "", id ? `/chat?c=${id}` : "/chat?new=1");
+  }
+
+  function addFiles(list: FileList | null) {
     if (!list) return;
-    const incoming = Array.from(list).filter((f) => f.type.startsWith("image/"));
-    const room = MAX_PHOTOS - photos.length;
-    if (incoming.length > room) setNotice(t("chat.tooManyPhotos", { n: MAX_PHOTOS }));
-    else setNotice(null);
-    setPhotos((prev) => [...prev, ...incoming.slice(0, Math.max(0, room)).map((file) => ({ file, url: URL.createObjectURL(file) }))]);
+    const all = Array.from(list);
+    const images = all.filter((f) => f.type.startsWith("image/"));
+    const documents = all.filter((f) => !f.type.startsWith("image/") && documentKind(f.name, f.type));
+    const photoRoom = MAX_PHOTOS - photos.length;
+    const docRoom = MAX_TUTOR_DOCUMENTS - docs.length;
+    const fitting = documents.filter((f) => f.size <= MAX_DOCUMENT_BYTES);
+    setNotice(
+      images.length + documents.length < all.length ? c.unsupportedFile
+        : fitting.length < documents.length ? c.documentTooLarge
+          : images.length > photoRoom ? t("chat.tooManyPhotos", { n: MAX_PHOTOS })
+            : fitting.length > docRoom ? t("chat.tooManyDocuments", { n: MAX_TUTOR_DOCUMENTS })
+              : null,
+    );
+    setPhotos((prev) => [...prev, ...images.slice(0, Math.max(0, photoRoom)).map((file) => ({ file, url: URL.createObjectURL(file) }))]);
+    setDocs((prev) => [...prev, ...fitting.slice(0, Math.max(0, docRoom))]);
     if (fileRef.current) fileRef.current.value = "";
+  }
+
+  function removeDoc(i: number) {
+    setDocs((prev) => prev.filter((_, j) => j !== i));
   }
 
   function removePhoto(i: number) {
@@ -78,36 +150,90 @@ export function ChatClient({ isPro, firstName, startWithPhotos }: Props) {
     setMessages([]);
     setNotice(null);
     setInput("");
+    setConversationId(null);
+    if (isPro) showInUrl(null);
+    else {
+      try {
+        window.localStorage.removeItem(FREE_CHAT_KEY);
+      } catch {
+        /* storage unavailable */
+      }
+    }
+  }
+
+  async function openConversation(id: string) {
+    if (opening) return;
+    if (id === conversationId) {
+      setHistoryOpen(false);
+      return;
+    }
+    setOpening(id);
+    try {
+      const res = await fetch(`/api/chat/conversations/${id}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !Array.isArray(data.messages)) {
+        setNotice(c.history.openError);
+        if (res.status === 404) setConversations((prev) => prev.filter((x) => x.id !== id));
+        return;
+      }
+      setMessages((data.messages as ClientMessage[]).map(fromClient));
+      setConversationId(id);
+      setNotice(null);
+      showInUrl(id);
+      setHistoryOpen(false);
+    } catch {
+      setNotice(c.history.openError);
+    } finally {
+      setOpening(null);
+    }
+  }
+
+  async function removeConversation(id: string) {
+    setConfirmDelete(null);
+    const res = await fetch(`/api/chat/conversations/${id}`, { method: "DELETE" }).catch(() => null);
+    if (!res || (!res.ok && res.status !== 404)) {
+      setNotice(c.history.deleteError);
+      return;
+    }
+    setConversations((prev) => prev.filter((x) => x.id !== id));
+    if (id === conversationId) newChat();
   }
 
   async function send(raw: string) {
     const attached = photos;
-    const text = raw.trim() || (attached.length > 0 ? c.suggestionsPro.photos.prompt : "");
+    const attachedDocs = docs;
+    const text = raw.trim() || (attached.length > 0 ? c.suggestionsPro.photos.prompt : attachedDocs.length > 0 ? c.documentPrompt : "");
     if (!text || loading) return;
 
-    const userMsg: Message = { role: "user", content: text, photos: attached.map((p) => p.url) };
+    const userMsg: Message = { role: "user", content: text, photos: attached.map((p) => p.url), documents: attachedDocs.map((d) => d.name) };
     const next = [...messages, userMsg];
     setMessages(next);
     setInput("");
     setPhotos([]);
+    setDocs([]);
     setNotice(null);
-    setLoading(attached.length > 0 ? "photos" : isPro && findYouTubeUrl(text) ? "video" : "text");
+    setLoading(attached.length > 0 ? "photos" : attachedDocs.length > 0 ? "documents" : isPro && findYouTubeUrl(text) ? "video" : "text");
 
-    const history = next.map((m) => ({ role: m.role, content: m.content }));
     try {
       let res: Response;
-      if (attached.length > 0) {
+      if (attached.length > 0 || attachedDocs.length > 0) {
         const form = new FormData();
-        form.set("messages", JSON.stringify(history));
+        form.set("message", text);
+        if (conversationId) form.set("conversationId", conversationId);
         form.set("locale", locale);
         const files = await Promise.all(attached.map((p) => downscaleImage(p.file)));
         for (const f of files) form.append("photos", f);
+        for (const d of attachedDocs) form.append("documents", d);
         res = await fetch("/api/chat", { method: "POST", body: form });
       } else {
+        // Pro: only the new message — the conversation is on the server. Free: the conversation so far.
+        const body = isPro
+          ? { message: text, conversationId, locale }
+          : { messages: next.map((m) => ({ role: m.role, content: m.content })), locale };
         res = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ messages: history, locale }),
+          body: JSON.stringify(body),
         });
       }
       const data = await res.json().catch(() => ({}));
@@ -115,9 +241,28 @@ export function ChatClient({ isPro, firstName, startWithPhotos }: Props) {
         // Server faults get the translated generic message; 4xx explain themselves (limits, photo size).
         const content = data.code === "videoPro" ? c.errors.videoPro
           : data.code === "photosPro" ? c.errors.photosPro
-            : res.status < 500 && typeof data.error === "string" ? data.error : c.errors.generic;
+            : data.code === "conversationFull" ? c.errors.conversationFull
+              : data.code === "conversationGone" ? c.errors.conversationGone
+                : res.status < 500 && typeof data.error === "string" ? data.error : c.errors.generic;
+        // A conversation that no longer exists: the next message starts a new one.
+        if (data.code === "conversationGone") {
+          setConversations((prev) => prev.filter((x) => x.id !== conversationId));
+          setConversationId(null);
+        }
         setMessages((prev) => [...prev, { role: "assistant", content }]);
         return;
+      }
+      if (typeof data.conversationId === "string") {
+        const id = data.conversationId;
+        if (id !== conversationId) {
+          setConversationId(id);
+          showInUrl(id);
+        }
+        setConversations((prev) => {
+          const existing = prev.find((x) => x.id === id);
+          const title = typeof data.title === "string" && data.title ? data.title : existing?.title ?? text;
+          return [{ id, title, updatedAt: new Date().toISOString() }, ...prev.filter((x) => x.id !== id)];
+        });
       }
       setMessages((prev) => [
         ...prev,
@@ -185,8 +330,14 @@ export function ChatClient({ isPro, firstName, startWithPhotos }: Props) {
             </h1>
             <p className="text-xs text-zinc-500 dark:text-zinc-400">{isPro ? c.header.proSub : c.header.freeSub}</p>
           </div>
+          {isPro && (
+            <Button variant="ghost" size="sm" onClick={() => setHistoryOpen(true)} className="gap-1.5 shrink-0" aria-label={c.history.title}>
+              <History className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{c.history.title}</span>
+            </Button>
+          )}
           {started && (
-            <Button variant="ghost" size="sm" onClick={newChat} className="gap-1.5 shrink-0">
+            <Button variant="ghost" size="sm" onClick={newChat} className="gap-1.5 shrink-0" aria-label={c.newChat}>
               <RotateCcw className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">{c.newChat}</span>
             </Button>
@@ -281,6 +432,20 @@ export function ChatClient({ isPro, firstName, startWithPhotos }: Props) {
                           ))}
                         </div>
                       )}
+                      {!m.photos?.length && m.photoCount ? (
+                        <p className="mb-2 flex w-fit items-center gap-1.5 rounded-lg bg-white/15 px-2 py-1 text-xs">
+                          <Camera className="h-3.5 w-3.5" /> {t("chat.photosAttached", { n: m.photoCount })}
+                        </p>
+                      ) : null}
+                      {m.documents && m.documents.length > 0 && (
+                        <div className="mb-2 flex flex-wrap gap-1.5">
+                          {m.documents.map((name, di) => (
+                            <span key={`${name}-${di}`} className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-white/15 px-2 py-1 text-xs">
+                              <FileText className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">{name}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       <span className="whitespace-pre-wrap">{m.content}</span>
                     </Bubble>
                   ) : (
@@ -319,7 +484,7 @@ export function ChatClient({ isPro, firstName, startWithPhotos }: Props) {
                   </span>
                   {isPro && (
                     <span className="text-xs text-zinc-500 dark:text-zinc-400">
-                      {loading === "photos" ? c.readingPhotos : loading === "video" ? c.watchingVideo : c.thinking}
+                      {loading === "photos" ? c.readingPhotos : loading === "video" ? c.watchingVideo : loading === "documents" ? c.readingDocuments : c.thinking}
                     </span>
                   )}
                 </div>
@@ -333,7 +498,7 @@ export function ChatClient({ isPro, firstName, startWithPhotos }: Props) {
       {/* Composer */}
       <div className="sticky bottom-0 border-t border-zinc-200/80 dark:border-zinc-800 bg-white/70 dark:bg-zinc-950/70 backdrop-blur">
         <div className="mx-auto max-w-3xl px-4 sm:px-6 py-3 space-y-2">
-          {(photos.length > 0 || notice) && (
+          {(photos.length > 0 || docs.length > 0 || notice) && (
             <div className="flex flex-wrap items-center gap-2">
               {photos.map((p, i) => (
                 <div key={p.url} className="relative">
@@ -349,7 +514,23 @@ export function ChatClient({ isPro, firstName, startWithPhotos }: Props) {
                   </button>
                 </div>
               ))}
-              {photos.length > 0 && <span className="text-xs text-zinc-500">{t("chat.photosHint", { n: MAX_PHOTOS })}</span>}
+              {docs.map((d, i) => (
+                <span key={`${d.name}-${i}`} className="inline-flex max-w-[14rem] items-center gap-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 py-1.5 pl-2 pr-1 text-xs text-zinc-700 dark:text-zinc-300">
+                  <FileText className="h-3.5 w-3.5 shrink-0 text-brand" />
+                  <span className="truncate">{d.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeDoc(i)}
+                    aria-label={c.removeDocument}
+                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+              {(photos.length > 0 || docs.length > 0) && (
+                <span className="text-xs text-zinc-500">{t("chat.attachHint", { photos: MAX_PHOTOS, docs: MAX_TUTOR_DOCUMENTS })}</span>
+              )}
               {notice && <span className="text-xs text-red-600 dark:text-red-400">{notice}</span>}
             </div>
           )}
@@ -360,21 +541,21 @@ export function ChatClient({ isPro, firstName, startWithPhotos }: Props) {
                   ref={fileRef}
                   id="chat-photos"
                   type="file"
-                  accept="image/*"
+                  accept={`image/*,${DOCUMENT_ACCEPT}`}
                   multiple
                   className="hidden"
-                  onChange={(e) => addPhotos(e.target.files)}
+                  onChange={(e) => addFiles(e.target.files)}
                 />
                 <Button
                   type="button"
                   variant="outline"
                   onClick={() => fileRef.current?.click()}
-                  disabled={!!loading || photos.length >= MAX_PHOTOS}
+                  disabled={!!loading || (photos.length >= MAX_PHOTOS && docs.length >= MAX_TUTOR_DOCUMENTS)}
                   className={cn("shrink-0 h-10 w-10 p-0", startWithPhotos && photos.length === 0 && !started && "border-brand ring-2 ring-brand/25")}
                   aria-label={c.attach}
                   title={c.attach}
                 >
-                  <ImagePlus className="h-4 w-4" />
+                  <Paperclip className="h-4 w-4" />
                 </Button>
               </>
             )}
@@ -391,7 +572,7 @@ export function ChatClient({ isPro, firstName, startWithPhotos }: Props) {
             />
             <Button
               onClick={() => send(input)}
-              disabled={!!loading || (!input.trim() && photos.length === 0)}
+              disabled={!!loading || (!input.trim() && photos.length === 0 && docs.length === 0)}
               className="shrink-0 h-10 w-10 p-0 bg-brand text-brand-foreground hover:opacity-90"
               aria-label={c.send}
             >
@@ -400,8 +581,73 @@ export function ChatClient({ isPro, firstName, startWithPhotos }: Props) {
           </div>
         </div>
       </div>
+
+      {isPro && (
+        <Dialog open={historyOpen} onOpenChange={(o) => { setHistoryOpen(o); setConfirmDelete(null); }}>
+          <DialogContent className="max-w-md gap-3 p-5">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 font-display"><History className="h-4 w-4" /> {c.history.title}</DialogTitle>
+              <DialogDescription className="text-xs">{t("chat.history.retention", { days: HISTORY_DAYS })}</DialogDescription>
+            </DialogHeader>
+            {conversations.length === 0 ? (
+              <p className="py-6 text-center text-sm text-zinc-500">{c.history.empty}</p>
+            ) : (
+              <ul className="-mx-1 max-h-[60vh] space-y-1 overflow-y-auto px-1">
+                {conversations.map((conv) => {
+                  const current = conv.id === conversationId;
+                  return (
+                    <li key={conv.id} className={cn("group flex items-center gap-1 rounded-xl border transition-colors", current ? "border-brand/40 bg-brand/5" : "border-transparent hover:bg-zinc-100 dark:hover:bg-zinc-800/60")}>
+                      <button
+                        type="button"
+                        onClick={() => openConversation(conv.id)}
+                        disabled={!!opening}
+                        className="min-w-0 flex-1 px-3 py-2 text-left"
+                      >
+                        <span className="block truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{conv.title}</span>
+                        <span className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+                          {opening === conv.id && <Loader2 className="h-3 w-3 animate-spin" />}
+                          {current ? c.history.current : formatWhen(conv.updatedAt, locale, c.history.today, c.history.yesterday)}
+                        </span>
+                      </button>
+                      {confirmDelete === conv.id ? (
+                        <Button size="sm" variant="ghost" onClick={() => removeConversation(conv.id)} className="mr-1 h-8 shrink-0 px-2 text-xs text-red-600 hover:text-red-700 dark:text-red-400">
+                          {c.history.confirmDelete}
+                        </Button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDelete(conv.id)}
+                          aria-label={c.history.delete}
+                          title={c.history.delete}
+                          className="mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-200/70 hover:text-red-600 dark:hover:bg-zinc-700/60"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <Button variant="outline" onClick={() => { newChat(); setHistoryOpen(false); }} className="gap-1.5">
+              <RotateCcw className="h-3.5 w-3.5" /> {c.newChat}
+            </Button>
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
+}
+
+/** "Today 14:05", "Yesterday", or a date for older conversations. */
+function formatWhen(iso: string, locale: string, today: string, yesterday: string): string {
+  const d = new Date(iso);
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const time = d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  if (d >= start) return `${today} · ${time}`;
+  if (d.getTime() >= start.getTime() - 24 * 60 * 60 * 1000) return `${yesterday} · ${time}`;
+  return d.toLocaleDateString(locale, { day: "numeric", month: "short", year: d.getFullYear() === start.getFullYear() ? undefined : "numeric" });
 }
 
 function Bubble({ role, children }: { role: "user" | "assistant"; children: React.ReactNode }) {

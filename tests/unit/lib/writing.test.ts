@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   CRITERIA_FOR_TASK, aggregateErrorTags, bandFromScore, canonicalGenre, buildAnnotatedSegments, cleanTranscription, countInserted, countStruck,
-  countWords, locateQuote, meanScore, reflowLines, sanitizeEvaluation, sanitizeWritingTask, stripStruck,
+  countWords, hasLetterHeading, letterParts, locateQuote, meanScore, reflowLines, sanitizeEvaluation, sanitizeWritingTask, splitLetterHeading,
+  stripStruck,
 } from "@/lib/writing";
 import { getLevelSpec } from "@/lib/prompts/written-exam";
 import type { WritingEvaluation, WritingIssue, WritingUpgrade } from "@/types";
@@ -233,5 +234,40 @@ describe("handwriting transcriptions", () => {
     expect(reflowLines("First paragraph.\n\nSecond one.")).toBe("First paragraph.\n\nSecond one.");
     expect(reflowLines("Thanks for reading\nBest wishes,\nAna")).toBe("Thanks for reading\nBest wishes,\nAna");
     expect(reflowLines("\nLeading break")).toBe("\nLeading break");
+  });
+});
+
+describe("formal letter heading", () => {
+  const LETTER = "33 Guatemala Street\nLebrija\nSeville\n41740\n\n2nd December 2026\nThe Head of Youth Services\nLebrija\n\nDear Mr Finch,\nI am writing to you about young people.";
+
+  it("only formal letters get a separate heading", () => {
+    expect(hasLetterHeading("formal letter")).toBe(true);
+    expect(hasLetterHeading("Formal letter")).toBe(true);
+    // Old practices: "formal email or letter" whose task asks for a letter.
+    expect(hasLetterHeading("formal email or letter", "Write a formal letter to the council.")).toBe(true);
+    expect(hasLetterHeading("formal email or letter", "Write an email to the manager.")).toBe(false);
+    expect(hasLetterHeading("informal letter")).toBe(false);
+    expect(hasLetterHeading("formal email")).toBe(false);
+    expect(hasLetterHeading("essay")).toBe(false);
+  });
+
+  it("splits a whole letter at the greeting", () => {
+    // Regression: the addresses and date counted as ~20 words before the letter even started.
+    const { heading, body } = splitLetterHeading(LETTER);
+    expect(heading).toBe("33 Guatemala Street\nLebrija\nSeville\n41740\n\n2nd December 2026\nThe Head of Youth Services\nLebrija");
+    expect(body).toBe("Dear Mr Finch,\nI am writing to you about young people.");
+    expect(countWords(body)).toBe(11);
+    expect(splitLetterHeading("  To whom it may concern,\nI am…")).toEqual({ heading: "", body: "To whom it may concern,\nI am…" });
+    // No greeting: it's all letter (nothing is hidden from the count).
+    expect(splitLetterHeading("I am writing to complain.")).toEqual({ heading: "", body: "I am writing to complain." });
+    // "dear" inside a sentence isn't a greeting.
+    expect(splitLetterHeading("My dear friend helped.\nDear Sir,\nHi").heading).toBe("My dear friend helped.");
+  });
+
+  it("uses the heading box when filled in, the greeting otherwise", () => {
+    expect(letterParts("  Lebrija\r\n2 Dec  ", "Dear Sir,\nText.")).toEqual({ heading: "Lebrija\n2 Dec", body: "Dear Sir,\nText." });
+    expect(letterParts("", LETTER).body).toBe("Dear Mr Finch,\nI am writing to you about young people.");
+    // A heading box filled in: whatever is in the letter box counts, even before the greeting.
+    expect(letterParts("Lebrija", "Re: youth services\nDear Sir,").body).toBe("Re: youth services\nDear Sir,");
   });
 });

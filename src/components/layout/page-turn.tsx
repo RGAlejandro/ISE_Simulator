@@ -9,12 +9,13 @@ import { usePathname } from "next/navigation";
  * Pages inside the same section (Practice → an exam, a result…) just fade.
  */
 const SECTIONS: string[][] = [
-  ["/dashboard", "/exams"],
+  ["/dashboard"],
   ["/practice", "/exam", "/listening", "/writing", "/vocabulary", "/grammar", "/translation", "/pronunciation", "/official", "/results"],
-  ["/readiness"],
+  ["/readiness", "/exams"],
   ["/chat"],
-  ["/teams"],
+  ["/exam-plan"],
   ["/tips"],
+  ["/teams"],
   ["/pricing"],
   ["/admin"],
 ];

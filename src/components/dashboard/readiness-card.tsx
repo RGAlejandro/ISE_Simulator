@@ -1,11 +1,45 @@
 "use client";
 
+import Link from "next/link";
+import { ArrowRight } from "lucide-react";
 import { useI18n } from "@/components/i18n/language-provider";
-import { BandChip, OutOfScopeNote, ReadinessHero } from "@/components/readiness/readiness-parts";
+import { BandChip, OutOfScopeNote, ReadinessHero, heroLabel } from "@/components/readiness/readiness-parts";
 import { InkBar, PenNote } from "@/components/notebook/notebook";
 import { PASS, TARGET_SCORE, type ReadinessReport } from "@/lib/readiness";
 
-/** Dashboard summary of the Trinity Readiness Score: headline chance + the four skills. */
+/**
+ * The Readiness Score in one line for the learner's dashboard: the chance,
+ * what limits it and a way to the full report in My progress.
+ */
+export function ReadinessLine({ report }: { report: ReadinessReport }) {
+  const { dict, t } = useI18n();
+  const nb = dict.dashboard.nb;
+  const limiting = report.overall.band !== "distinction" ? report.overall.limitingSkill : null;
+  return (
+    <Link
+      href="/readiness"
+      className="group mb-8 flex flex-wrap items-baseline gap-x-3 gap-y-1 border-y border-rule py-3"
+    >
+      <span className="font-display text-3xl font-semibold leading-none tabular-nums text-ink">
+        <span className="marker-underline">{Math.round(report.overall.pPass * 100)}</span>
+        <span className="text-lg font-medium text-ink-soft">%</span>
+      </span>
+      <span className="text-sm text-ink-soft">{heroLabel(report, dict, t)}</span>
+      {limiting && (
+        <span className="text-sm text-ink">
+          <span aria-hidden className="mr-3 hidden text-rule sm:inline">·</span>
+          {t("dashboard.nb.priorityLine", { skill: dict.readiness.skill[limiting] })}
+        </span>
+      )}
+      <span className="ml-auto inline-flex items-center gap-1.5 text-sm font-medium text-ink underline decoration-rule decoration-2 underline-offset-4 group-hover:decoration-marker">
+        {nb.whyLink}
+        <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
+      </span>
+    </Link>
+  );
+}
+
+/** Full summary of the Trinity Readiness Score (admin's learner profile): headline chance + the skills. */
 export function ReadinessCard({ report }: { report: ReadinessReport }) {
   const { dict } = useI18n();
   const r = dict.readiness;

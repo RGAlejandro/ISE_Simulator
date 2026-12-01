@@ -29,6 +29,7 @@ export default async function WritingPracticePage({
     id: d.id,
     version: d.version,
     text: d.text,
+    heading: d.heading,
     wordCount: d.wordCount,
     source: d.source === "photo" ? "photo" : "typed",
     secondsUsed: d.secondsUsed,

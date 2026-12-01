@@ -56,6 +56,39 @@ export function countWords(text: string): number {
   return t ? t.split(/\s+/).length : 0;
 }
 
+const FORMAL_LETTER = "formal letter";
+/** Longest believable letter heading (two addresses and a date). */
+export const MAX_HEADING_CHARS = 600;
+
+/** Formal letters are written with a separate heading (addresses and date), which Trinity leaves out of the word count. */
+export function hasLetterHeading(genre: string, taskText = ""): boolean {
+  return canonicalGenre(genre.trim().toLowerCase(), [FORMAL_LETTER], taskText) === FORMAL_LETTER;
+}
+
+/** The greeting that opens the letter itself: what comes before it is the heading. */
+const GREETING_RE = /^[ \t]*(dear\b|to whom it may concern\b)/im;
+
+/**
+ * Split a whole formal letter (typed in one go, or transcribed from a photo)
+ * into its heading and the letter from the greeting on. With no greeting,
+ * it's all letter.
+ */
+export function splitLetterHeading(text: string): { heading: string; body: string } {
+  const m = GREETING_RE.exec(text);
+  if (!m) return { heading: "", body: text.trim() };
+  return { heading: text.slice(0, m.index).trim(), body: text.slice(m.index).trim() };
+}
+
+/**
+ * Heading and counted text of a formal letter as submitted: the heading box
+ * when it's filled in, otherwise whatever comes before the greeting in the
+ * text box (so a heading typed in the wrong box still doesn't count).
+ */
+export function letterParts(heading: string, text: string): { heading: string; body: string } {
+  const h = heading.replace(/\r\n/g, "\n").trim();
+  return h ? { heading: h, body: text.trim() } : splitLetterHeading(text);
+}
+
 export type WritingBand = "distinction" | "merit" | "pass" | "below";
 
 /** Band from the mean criterion score (Trinity scale: 2 = pass, 3 = merit, 4 = distinction). */

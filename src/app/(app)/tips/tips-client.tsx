@@ -1,424 +1,295 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import {
-  BookOpen, PenTool, Mic, Target, Lightbulb, Clock,
-  AlertTriangle, Sparkles, ArrowRight, Quote, GraduationCap,
-  Layers, FileText, MessagesSquare,
-} from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { ArrowRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/i18n/language-provider";
+import { InkLink, NotebookHeader, NotebookPage, Section, Stamp } from "@/components/notebook/notebook";
+import { useTagLabel } from "@/components/teacher/teacher-parts";
+import { ExamTimeline, GenreGuide, MythQuiz, OralExample, WritingExample, eyebrow } from "@/components/guide/guide-parts";
+import {
+  GENRES_SLUG,
+  GUIDE_READ_KEY,
+  GUIDE_SECTIONS,
+  guideModule,
+  orderSections,
+  parseRead,
+  rwTimeline,
+  slTimeline,
+  withRead,
+  type GuideModule,
+  type GuideSection,
+} from "@/lib/exam-guide";
+import type { GuidePersonal } from "@/lib/exam-guide-server";
+import type { ExamFormat } from "@/lib/exam-sprint-server";
+import type { ExamLevel } from "@/types";
 import { cn } from "@/lib/utils";
 
-type Category = "reading" | "writing" | "oral" | "strategy";
-type SectionKey = "readingTasks" | "readingIntoWriting" | "extendedWriting" | "oralTopic" | "oralConversation" | "examStrategy";
-
-interface SectionConfig {
-  slug: string;
-  key: SectionKey;
-  category: Category;
-  icon: typeof BookOpen;
-  ctaHref: string;
-  minutes?: number;
+// Sections read (their quiz answered), kept in this browser. Falls back to memory when storage is blocked.
+const readListeners = new Set<() => void>();
+let readMemory = "";
+function readRaw(): string {
+  try {
+    return window.localStorage.getItem(GUIDE_READ_KEY) ?? readMemory;
+  } catch {
+    return readMemory;
+  }
+}
+function subscribeRead(cb: () => void) {
+  readListeners.add(cb);
+  const onStorage = (e: StorageEvent) => { if (e.key === GUIDE_READ_KEY) cb(); };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    readListeners.delete(cb);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+function markRead(slug: string) {
+  readMemory = withRead(readRaw(), slug);
+  try {
+    window.localStorage.setItem(GUIDE_READ_KEY, readMemory);
+  } catch {
+    // Private mode or blocked storage: remembered until the page is closed.
+  }
+  readListeners.forEach((l) => l());
 }
 
-const SECTION_CONFIG: SectionConfig[] = [
-  { slug: "reading-tasks",        key: "readingTasks",       category: "reading",  icon: PenTool,        ctaHref: "/practice",  minutes: 50 },
-  { slug: "reading-into-writing", key: "readingIntoWriting", category: "writing",  icon: BookOpen,       ctaHref: "/practice",  minutes: 35 },
-  { slug: "extended-writing",     key: "extendedWriting",    category: "writing",  icon: Target,         ctaHref: "/practice",  minutes: 35 },
-  { slug: "oral-topic",           key: "oralTopic",          category: "oral",     icon: Mic,            ctaHref: "/practice",  minutes: 6  },
-  { slug: "oral-conversation",    key: "oralConversation",   category: "oral",     icon: MessagesSquare, ctaHref: "/practice",  minutes: 6  },
-  { slug: "exam-strategy",        key: "examStrategy",       category: "strategy", icon: Clock,          ctaHref: "/dashboard"             },
-];
+const DEFAULT_LEVEL: ExamLevel = "ISE_II";
+const chip = (active: boolean) => cn(
+  "rounded-md border px-3 py-1.5 text-sm transition-colors",
+  active ? "border-ink bg-ink text-paper" : "border-rule text-ink hover:border-ink",
+);
 
-const CATEGORY_STYLES: Record<Category, {
-  chip: string;
-  ring: string;
-  bg: string;
-  iconBg: string;
-  iconColor: string;
-  accent: string;
-  gradient: string;
-}> = {
-  reading: {
-    chip: "bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300",
-    ring: "ring-blue-200/60 dark:ring-blue-900/50",
-    bg: "from-blue-50 to-transparent dark:from-blue-950/40",
-    iconBg: "bg-blue-100 dark:bg-blue-900/40",
-    iconColor: "text-blue-600 dark:text-blue-300",
-    accent: "text-blue-600 dark:text-blue-300",
-    gradient: "from-blue-500 to-indigo-500",
-  },
-  writing: {
-    chip: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
-    ring: "ring-emerald-200/60 dark:ring-emerald-900/50",
-    bg: "from-emerald-50 to-transparent dark:from-emerald-950/40",
-    iconBg: "bg-emerald-100 dark:bg-emerald-900/40",
-    iconColor: "text-emerald-600 dark:text-emerald-300",
-    accent: "text-emerald-600 dark:text-emerald-300",
-    gradient: "from-emerald-500 to-teal-500",
-  },
-  oral: {
-    chip: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300",
-    ring: "ring-rose-200/60 dark:ring-rose-900/50",
-    bg: "from-rose-50 to-transparent dark:from-rose-950/40",
-    iconBg: "bg-rose-100 dark:bg-rose-900/40",
-    iconColor: "text-rose-600 dark:text-rose-300",
-    accent: "text-rose-600 dark:text-rose-300",
-    gradient: "from-rose-500 to-pink-500",
-  },
-  strategy: {
-    chip: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
-    ring: "ring-amber-200/60 dark:ring-amber-900/50",
-    bg: "from-amber-50 to-transparent dark:from-amber-950/40",
-    iconBg: "bg-amber-100 dark:bg-amber-900/40",
-    iconColor: "text-amber-600 dark:text-amber-300",
-    accent: "text-amber-600 dark:text-amber-300",
-    gradient: "from-amber-500 to-orange-500",
-  },
-};
+interface Props {
+  levels: { value: ExamLevel; label: string; format: ExamFormat }[];
+  /** The signed-in learner's level, module, date and most repeated mistake. */
+  personal: GuidePersonal | null;
+  signedIn: boolean;
+}
 
-const TIME_ALLOCATION: { en: string; es: string; minutes: number; category: Category }[] = [
-  { en: "Long Reading",         es: "Long Reading",          minutes: 25, category: "reading" },
-  { en: "Multi-Text Reading",   es: "Multi-Text Reading",    minutes: 25, category: "reading" },
-  { en: "Reading into Writing", es: "Reading into Writing",  minutes: 35, category: "writing" },
-  { en: "Extended Writing",     es: "Extended Writing",      minutes: 35, category: "writing" },
-];
+export function TipsClient({ levels, personal, signedIn }: Props) {
+  const { dict, t, locale } = useI18n();
+  const g = dict.tips;
+  const tagLabel = useTagLabel();
+  const goal = guideModule(personal?.modules);
+  const [level, setLevel] = useState<ExamLevel>(personal?.level ?? DEFAULT_LEVEL);
+  const [filter, setFilter] = useState<"all" | GuideModule>("all");
+  const raw = useSyncExternalStore(subscribeRead, readRaw, () => "");
+  const read = useMemo(() => parseRead(raw), [raw]);
 
-export function TipsClient() {
-  const { t, dict, locale } = useI18n();
-  const [filter, setFilter] = useState<"all" | Category>("all");
-  const [activeSlug, setActiveSlug] = useState<string>(SECTION_CONFIG[0].slug);
-  const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
+  const current = levels.find((l) => l.value === level) ?? levels[0];
+  const format = current.format;
+  const sections = orderSections(goal, filter);
+  const showRW = filter !== "SL";
+  const showSL = filter !== "RW";
+  const timelines = [
+    { module: "RW" as const, show: showRW, title: g.timeline.rw, steps: rwTimeline(format.rwMinutes) },
+    { module: "SL" as const, show: showSL, title: g.timeline.sl, steps: slTimeline(format.oral) },
+  ]
+    .filter((x) => x.show)
+    .sort((a, b) => (a.module === goal ? -1 : b.module === goal ? 1 : 0));
+  const count = (m: GuideModule) => GUIDE_SECTIONS.filter((s) => s.module === m).length;
+  const moduleLabel = (s: GuideSection) => (s.module ? g.filter[s.module] : "Trinity ISE");
 
-  const filtered = useMemo(
-    () => (filter === "all" ? SECTION_CONFIG : SECTION_CONFIG.filter(s => s.category === filter)),
-    [filter],
-  );
+  const examDay = personal?.examDate
+    ? personal.daysLeft === 0 ? g.personal.today
+      : personal.daysLeft === 1 ? g.personal.tomorrow
+      : t("tips.personal.days", { n: personal.daysLeft ?? 0 })
+    : null;
+  const myLevel = personal?.level ? levels.find((l) => l.value === personal.level)?.label : null;
 
-  // Scroll-spy
-  useEffect(() => {
-    const observer = new IntersectionObserver(
-      entries => {
-        const visible = entries
-          .filter(e => e.isIntersecting)
-          .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
-        if (visible[0]) setActiveSlug(visible[0].target.id);
-      },
-      { rootMargin: "-30% 0px -55% 0px", threshold: [0, 0.25, 0.5, 0.75, 1] }
-    );
-    Object.values(sectionRefs.current).forEach(el => el && observer.observe(el));
-    return () => observer.disconnect();
-  }, [filter]);
-
-  const totalTips = SECTION_CONFIG.reduce((a, s) => a + dict.tips.section[s.key].tips.length, 0);
-  const maxTime = Math.max(...TIME_ALLOCATION.map(ta => ta.minutes));
-
-  const counts: Record<Category | "all", number> = {
-    all: SECTION_CONFIG.length,
-    reading:  SECTION_CONFIG.filter(s => s.category === "reading").length,
-    writing:  SECTION_CONFIG.filter(s => s.category === "writing").length,
-    oral:     SECTION_CONFIG.filter(s => s.category === "oral").length,
-    strategy: SECTION_CONFIG.filter(s => s.category === "strategy").length,
-  };
-
-  const categoryLabel = (c: Category) => t(`tips.filter.${c}`);
+  // Section numbers in the margin: the timeline is 1, then the sections (and the genres after Task 4).
+  let n = 1;
 
   return (
-    <div className="min-h-screen">
-      {/* Hero */}
-      <section className="relative overflow-hidden border-b border-zinc-200 dark:border-zinc-800">
-        <div className="absolute inset-0 paper-bg pointer-events-none" />
-        <div className="absolute -top-24 -right-24 h-72 w-72 rounded-full bg-brand/10 blur-3xl pointer-events-none" />
-        <div className="absolute -bottom-32 -left-24 h-72 w-72 rounded-full bg-brand/10 blur-3xl pointer-events-none" />
+    <div className="flex-1 bg-paper">
+      <NotebookPage className="pb-16">
+        <NotebookHeader
+          eyebrow={g.eyebrow}
+          title={<>{g.title} <span className="marker-underline italic">{g.titleAccent}</span></>}
+          subtitle={g.subtitle}
+        />
 
-        <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10 sm:py-14 lg:py-20">
-          <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6 lg:gap-8">
-            <div className="max-w-2xl">
-              <Badge variant="outline" className="mb-3 sm:mb-4 backdrop-blur bg-white/60 dark:bg-zinc-900/60 border-zinc-200 dark:border-zinc-700">
-                <GraduationCap className="h-3 w-3 mr-1" />
-                {t("tips.badge")}
-              </Badge>
-              <h1 className="text-3xl sm:text-4xl lg:text-5xl font-display font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
-                {t("tips.title")}
-              </h1>
-              <p className="mt-3 sm:mt-4 text-base sm:text-lg text-zinc-600 dark:text-zinc-300 leading-relaxed">
-                {t("tips.description")}
-              </p>
+        {personal ? (
+          <div className="mb-8 grid gap-6 border-y border-rule py-4 md:grid-cols-[minmax(0,16rem)_minmax(0,1fr)]">
+            <div>
+              <p className={eyebrow}>{g.personal.exam}</p>
+              <p className="mt-1 font-display text-lg font-semibold text-ink">{[myLevel, dict.goal.modules[personal.modules]].filter(Boolean).join(" · ")}</p>
+              {examDay && (
+                <p className="text-sm text-ink-soft first-letter:uppercase">
+                  {new Date(`${personal.examDate}T00:00:00`).toLocaleDateString(locale, { day: "numeric", month: "long" })} · {examDay}
+                </p>
+              )}
             </div>
+            {personal.mistake && (
+              <div className="min-w-0">
+                <p className={eyebrow}>{g.personal.mistakeTitle}</p>
+                <p className="mt-1 flex flex-wrap items-baseline gap-x-3">
+                  <span className="font-display text-lg font-semibold text-ink">{tagLabel(personal.mistake.tag)}</span>
+                  <span className="text-xs font-semibold tabular-nums text-pen">{t("tips.personal.mistakeCount", { n: personal.mistake.count })}</span>
+                </p>
+                {personal.mistake.quote && (
+                  <p className="text-sm">
+                    <span className="text-pen line-through decoration-pen/70">{personal.mistake.quote}</span>
+                    <span className="text-ink-soft"> → </span>
+                    <span className="font-medium text-ink">{personal.mistake.correction}</span>
+                  </p>
+                )}
+                {personal.mistake.explanation && <p className="text-xs leading-relaxed text-ink-soft">{personal.mistake.explanation}</p>}
+                <InkLink href="/quiz" className="mt-2">{g.personal.practise}</InkLink>
+              </div>
+            )}
+          </div>
+        ) : !signedIn ? (
+          <p className="mb-8 max-w-2xl border-l-2 border-marker pl-3 text-sm text-ink-soft">
+            {g.personal.signIn}{" "}
+            <Link href={`/sign-in?redirect_url=${encodeURIComponent("/tips")}`} className="font-medium text-ink underline decoration-marker decoration-4 underline-offset-2">
+              {g.personal.signInCta}
+            </Link>
+          </p>
+        ) : null}
 
-            <div className="grid grid-cols-3 gap-2 sm:gap-3 lg:gap-4">
-              <HeroStat label={t("tips.stats.sections")} value={SECTION_CONFIG.length} icon={<Layers className="h-4 w-4" />} />
-              <HeroStat label={t("tips.stats.strategies")} value={totalTips} icon={<Sparkles className="h-4 w-4" />} />
-              <HeroStat label={t("tips.stats.modules")} value={4} icon={<FileText className="h-4 w-4" />} />
+        {/* Level (timeline, word counts, genres) and which module to show. */}
+        <div className="mb-8 flex flex-wrap items-end gap-x-8 gap-y-4">
+          <div className="space-y-1.5">
+            <p className={eyebrow}>{g.level}</p>
+            <div className="flex flex-wrap gap-1.5">
+              {levels.map((l) => (
+                <button key={l.value} type="button" aria-pressed={level === l.value} onClick={() => setLevel(l.value)} className={chip(level === l.value)}>
+                  {l.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            <p className={eyebrow}>{g.filter.label}</p>
+            <div className="flex flex-wrap gap-1.5">
+              <button type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")} className={chip(filter === "all")}>{g.filter.all}</button>
+              {(["RW", "SL"] as const).map((m) => (
+                <button key={m} type="button" aria-pressed={filter === m} onClick={() => setFilter(m)} className={chip(filter === m)}>
+                  {g.filter[m]} · {count(m)}
+                </button>
+              ))}
             </div>
           </div>
         </div>
-      </section>
 
-      {/* Filter bar */}
-      <div className="sticky top-16 z-30 border-b border-zinc-200 dark:border-zinc-800 bg-white/85 dark:bg-zinc-950/85 backdrop-blur">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-3 flex items-center gap-2 overflow-x-auto scrollbar-thin">
-          <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mr-1 shrink-0">{t("tips.filter.label")}</span>
-          <div className="flex items-center gap-2 flex-nowrap">
-            <FilterPill active={filter === "all"} onClick={() => setFilter("all")} label={`${t("tips.filter.all")} · ${counts.all}`} />
-            {(Object.keys(CATEGORY_STYLES) as Category[]).map(cat => (
-              <FilterPill
-                key={cat}
-                active={filter === cat}
-                onClick={() => setFilter(cat)}
-                label={`${categoryLabel(cat)} · ${counts[cat]}`}
-                chipClass={CATEGORY_STYLES[cat].chip}
+        <nav aria-label={g.contents} className="mb-10">
+          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
+            <p className={eyebrow}>{g.contents}</p>
+            <p className="text-xs tabular-nums text-ink-soft">{t("tips.read", { n: read.length, total: GUIDE_SECTIONS.length })}</p>
+          </div>
+          <ol className="grid gap-x-8 sm:grid-cols-2">
+            {sections.map((s) => {
+              const done = read.includes(s.slug);
+              return (
+                <li key={s.slug}>
+                  <a href={`#${s.slug}`} className="group flex items-center gap-2 border-b border-dotted border-rule py-1.5 text-sm text-ink">
+                    <span aria-hidden className={cn("grid h-4 w-4 shrink-0 place-items-center rounded-[3px] border", done ? "border-ink bg-ink text-paper" : "border-ink-soft/50")}>
+                      {done && <Check className="h-3 w-3" strokeWidth={3} />}
+                    </span>
+                    <span className="group-hover:underline decoration-marker decoration-2 underline-offset-4">{g.section[s.key].title}</span>
+                  </a>
+                </li>
+              );
+            })}
+          </ol>
+        </nav>
+
+        <Section n={n++} title={g.timeline.title}>
+          <p className="-mt-2 mb-6 max-w-2xl text-sm leading-relaxed text-ink-soft">{t("tips.timeline.subtitle", { n: format.rwMinutes })}</p>
+          <div className={cn("grid gap-12", timelines.length > 1 && "md:grid-cols-2")}>
+            {timelines.map((tl) => (
+              <ExamTimeline
+                key={tl.module}
+                title={tl.title}
+                steps={tl.steps}
+                mine={tl.module === goal}
+                words={tl.module === "RW" ? { task3: format.task3Words, task4: format.task4Words } : undefined}
               />
             ))}
           </div>
-        </div>
-      </div>
+          {showRW && <p className="mt-6 max-w-2xl text-xs leading-relaxed text-ink-soft">{g.timeline.note}</p>}
+        </Section>
 
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10 lg:py-14">
-        <div className="grid gap-10 lg:grid-cols-[240px_1fr]">
-
-          {/* TOC */}
-          <aside className="hidden lg:block">
-            <div className="sticky top-36">
-              <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400 mb-3">
-                {t("tips.toc")}
-              </p>
-              <ul className="space-y-1 border-l border-zinc-200 dark:border-zinc-800">
-                {filtered.map(s => {
-                  const active = activeSlug === s.slug;
-                  const c = CATEGORY_STYLES[s.category];
-                  return (
-                    <li key={s.slug}>
-                      <a
-                        href={`#${s.slug}`}
-                        className={cn(
-                          "block -ml-px border-l-2 pl-4 py-2 text-sm transition-colors",
-                          active
-                            ? cn("border-current font-medium", c.accent)
-                            : "border-transparent text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-                        )}
-                      >
-                        {dict.tips.section[s.key].title}
-                      </a>
+        {sections.map((s) => {
+          const sd = g.section[s.key];
+          const done = read.includes(s.slug);
+          const section = (
+            <Section
+              key={s.slug}
+              id={s.slug}
+              n={n++}
+              className="scroll-mt-20"
+              eyebrow={<>{moduleLabel(s)}{s.module && s.module === goal && <> · {g.personal.goal}</>}</>}
+              title={sd.title}
+              action={done ? <Stamp band="pass">{g.readStamp}</Stamp> : undefined}
+            >
+              <p className="-mt-2 mb-6 max-w-2xl text-[15px] leading-relaxed text-ink-soft">{sd.intro}</p>
+              <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_17rem]">
+                <ol className="divide-y divide-rule border-y border-rule">
+                  {sd.tips.map((tip, i) => (
+                    <li key={i} className="flex gap-4 py-3">
+                      <span aria-hidden className="w-5 shrink-0 font-display text-lg font-semibold leading-6 text-ink-soft/70 tabular-nums">{i + 1}</span>
+                      <p className="text-[15px] leading-6 text-ink">{tip}</p>
                     </li>
-                  );
-                })}
-              </ul>
-            </div>
-          </aside>
-
-          {/* Main column */}
-          <div className="space-y-10">
-            {filtered.map((s) => {
-              const c = CATEGORY_STYLES[s.category];
-              const Icon = s.icon;
-              const sd = dict.tips.section[s.key];
-              return (
-                <section
-                  key={s.slug}
-                  id={s.slug}
-                  ref={(el) => { sectionRefs.current[s.slug] = el; }}
-                  className={cn(
-                    "relative overflow-hidden rounded-3xl border border-zinc-200/80 bg-white dark:border-zinc-800 dark:bg-zinc-900 ring-1 scroll-mt-32",
-                    c.ring,
-                  )}
-                >
-                  <div className={cn("absolute inset-x-0 top-0 h-px bg-gradient-to-r", c.gradient)} />
-                  <div className={cn("absolute inset-0 bg-gradient-to-br pointer-events-none", c.bg)} />
-
-                  <div className="relative p-5 sm:p-6 lg:p-8">
-                    {/* Header */}
-                    <div className="flex items-start gap-3 sm:gap-4">
-                      <div className={cn("flex h-10 w-10 sm:h-12 sm:w-12 shrink-0 items-center justify-center rounded-2xl", c.iconBg)}>
-                        <Icon className={cn("h-5 w-5 sm:h-6 sm:w-6", c.iconColor)} />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2 mb-1.5">
-                          <Badge className={cn("border-0", c.chip)}>{categoryLabel(s.category)}</Badge>
-                          {s.minutes !== undefined && (
-                            <Badge variant="outline" className="text-[10px]">
-                              <Clock className="h-3 w-3 mr-1" />
-                              ~{s.minutes} min
-                            </Badge>
-                          )}
-                        </div>
-                        <h2 className="text-xl sm:text-2xl font-display font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">{sd.title}</h2>
-                        <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed">{sd.intro}</p>
-                      </div>
-                    </div>
-
-                    {/* Tips grid */}
-                    <ol className="mt-6 grid gap-3 sm:grid-cols-2">
-                      {sd.tips.map((tip, i) => (
-                        <li
-                          key={i}
-                          className="group flex items-start gap-3 rounded-xl border border-zinc-200/80 bg-white/60 dark:border-zinc-800 dark:bg-zinc-900/60 p-4 transition-all hover:border-zinc-300 dark:hover:border-zinc-700 hover:shadow-sm"
-                        >
-                          <span className={cn(
-                            "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold tabular-nums",
-                            c.iconBg, c.iconColor,
-                          )}>
-                            {i + 1}
-                          </span>
-                          <p className="text-sm text-zinc-700 dark:text-zinc-200 leading-relaxed">{tip}</p>
-                        </li>
-                      ))}
-                    </ol>
-
-                    {/* Callouts */}
-                    <div className="mt-5 grid gap-3 md:grid-cols-2">
-                      <div className="rounded-xl border border-amber-200 bg-amber-50/60 dark:border-amber-900/50 dark:bg-amber-950/30 p-4">
-                        <div className="flex items-center gap-2 mb-1">
-                          <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                          <span className="text-xs font-bold uppercase tracking-wide text-amber-700 dark:text-amber-300">{t("tips.callout.mistake")}</span>
-                        </div>
-                        <p className="text-sm text-amber-900/90 dark:text-amber-100/80 leading-relaxed">{sd.mistake}</p>
-                      </div>
-                      <div className="rounded-xl border border-violet-200 bg-violet-50/60 dark:border-violet-900/50 dark:bg-violet-950/30 p-4">
-                        <div className="flex items-center gap-2 mb-1">
-                          <Sparkles className="h-4 w-4 text-violet-600 dark:text-violet-400" />
-                          <span className="text-xs font-bold uppercase tracking-wide text-violet-700 dark:text-violet-300">{t("tips.callout.proTip")}</span>
-                        </div>
-                        <p className="text-sm text-violet-900/90 dark:text-violet-100/80 leading-relaxed">{sd.proTip}</p>
-                      </div>
-                    </div>
-
-                    {/* CTA */}
-                    <div className="mt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-5 border-t border-zinc-200/70 dark:border-zinc-800">
-                      <span className="text-xs text-zinc-500 dark:text-zinc-400">
-                        {t("tips.callout.applyLine")}
-                      </span>
-                      <Link href={s.ctaHref} className="shrink-0">
-                        <Button size="sm" variant="outline" className="w-full sm:w-auto gap-1.5 group">
-                          {sd.cta}
-                          <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-                        </Button>
-                      </Link>
-                    </div>
+                  ))}
+                </ol>
+                <div className="space-y-6">
+                  <div className="border-l-2 border-pen pl-3">
+                    <p className={cn(eyebrow, "text-pen")}>{g.callout.mistake}</p>
+                    <p className="mt-1 text-sm leading-relaxed text-ink">{sd.mistake}</p>
                   </div>
-                </section>
-              );
-            })}
-
-            {/* Time allocation */}
-            {filter === "all" && (
-              <section className="relative overflow-hidden rounded-3xl border border-zinc-200/80 bg-white dark:border-zinc-800 dark:bg-zinc-900 p-5 sm:p-6 lg:p-8">
-                <div className="flex items-start gap-3 sm:gap-4 mb-6">
-                  <div className="flex h-10 w-10 sm:h-12 sm:w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-500 text-white">
-                    <Clock className="h-5 w-5 sm:h-6 sm:w-6" />
+                  <div className="border-l-2 border-marker pl-3">
+                    <p className={eyebrow}>{g.callout.proTip}</p>
+                    <p className="mt-1 font-hand text-lg leading-snug text-ink">{sd.proTip}</p>
                   </div>
-                  <div className="min-w-0">
-                    <h2 className="text-xl sm:text-2xl font-display font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">{t("tips.timeAllocation.title")}</h2>
-                    <p className="mt-1.5 text-sm text-zinc-600 dark:text-zinc-300">{t("tips.timeAllocation.subtitle")}</p>
-                  </div>
-                </div>
-                <div className="space-y-3">
-                  {TIME_ALLOCATION.map((ta) => {
-                    const pct = (ta.minutes / maxTime) * 100;
-                    const c = CATEGORY_STYLES[ta.category];
-                    const label = locale === "es" ? ta.es : ta.en;
-                    return (
-                      <div key={ta.en}>
-                        <div className="flex items-center justify-between text-sm mb-1">
-                          <span className="text-zinc-700 dark:text-zinc-200">{label}</span>
-                          <span className={cn("font-semibold tabular-nums", c.accent)}>{ta.minutes} min</span>
-                        </div>
-                        <div className="h-2.5 w-full rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
-                          <div
-                            className={cn("h-full rounded-full bg-gradient-to-r", c.gradient)}
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-                <div className="mt-5 flex items-start gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/60 dark:border-zinc-800 dark:bg-zinc-900/60 p-3">
-                  <Lightbulb className="h-4 w-4 text-amber-500 mt-0.5 shrink-0" />
-                  <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                    {t("tips.timeAllocation.reminder", { min: 5 })}
-                  </p>
-                </div>
-              </section>
-            )}
-
-            {/* Examiner quote */}
-            {filter === "all" && (
-              <section className="relative overflow-hidden rounded-3xl border border-zinc-200/80 bg-gradient-to-br from-zinc-900 via-zinc-800 to-blue-950 text-white p-6 sm:p-8 lg:p-10">
-                <Quote className="absolute top-4 right-4 sm:top-6 sm:right-6 h-16 w-16 sm:h-20 sm:w-20 text-white/5" />
-                <div className="relative max-w-2xl">
-                  <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-blue-300 mb-2 sm:mb-3">{t("tips.examiner.label")}</p>
-                  <blockquote className="text-lg sm:text-xl lg:text-2xl font-medium leading-snug text-white/95">
-                    &ldquo;{t("tips.examiner.quote")}&rdquo;
-                  </blockquote>
-                  <p className="mt-3 sm:mt-4 text-xs sm:text-sm text-blue-200/80">{t("tips.examiner.source")}</p>
-                </div>
-              </section>
-            )}
-
-            {/* Bottom CTA */}
-            <section className="relative overflow-hidden rounded-3xl border border-zinc-200/80 bg-white dark:border-zinc-800 dark:bg-zinc-900 p-6 sm:p-8 lg:p-10 text-center">
-              <div className="absolute inset-0 bg-gradient-to-br from-blue-50 via-transparent to-rose-50 dark:from-blue-950/30 dark:to-rose-950/20 pointer-events-none" />
-              <div className="relative">
-                <h3 className="text-xl sm:text-2xl font-bold text-zinc-900 dark:text-zinc-50">{t("tips.bottom.title")}</h3>
-                <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300 max-w-lg mx-auto">
-                  {t("tips.bottom.body")}
-                </p>
-                <div className="mt-5 sm:mt-6 flex flex-col sm:flex-row sm:flex-wrap sm:justify-center gap-3">
-                  <Link href="/practice">
-                    <Button size="lg" className="w-full sm:w-auto gap-2">
-                      {t("tips.bottom.fullExam")}
-                      <ArrowRight className="h-4 w-4" />
-                    </Button>
-                  </Link>
-                  <Link href="/practice">
-                    <Button size="lg" variant="outline" className="w-full sm:w-auto gap-2">
-                      {t("tips.bottom.targeted")}
-                    </Button>
-                  </Link>
                 </div>
               </div>
-            </section>
+
+              {(s.key === "readingIntoWriting" || s.key === "extendedWriting") && <WritingExample exampleKey={s.key} />}
+              {(s.key === "oralTopic" || s.key === "oralConversation") && <OralExample exampleKey={s.key} />}
+              {s.key === "oralConversation" && format.subjectAreas.length > 0 && (
+                <div className="mt-6 space-y-2">
+                  <p className="text-xs text-ink-soft">{g.genres.areas}</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {format.subjectAreas.map((a) => (
+                      <span key={a} className="rounded-full border border-rule px-2.5 py-0.5 text-xs text-ink">{a}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <MythQuiz key={`${s.key}-${locale}`} sectionKey={s.key} onDone={() => markRead(s.slug)} />
+              <InkLink href={s.href} className="mt-6">{sd.cta}</InkLink>
+            </Section>
+          );
+          if (s.key !== "extendedWriting") return section;
+          return [
+            section,
+            <Section key={GENRES_SLUG} id={GENRES_SLUG} n={n++} className="scroll-mt-20" eyebrow={g.filter.RW} title={g.genres.title}>
+              <p className="-mt-2 mb-5 max-w-2xl text-sm leading-relaxed text-ink-soft">{t("tips.genres.subtitle", { level: current.label })}</p>
+              <GenreGuide genres={format.genres} />
+            </Section>,
+          ];
+        })}
+
+        <section className="mt-2 flex flex-col gap-5 border-y-2 border-ink py-8 sm:flex-row sm:items-center sm:justify-between">
+          <div className="max-w-xl space-y-1">
+            <h2 className="font-display text-2xl font-semibold text-ink">{g.bottom.title}</h2>
+            <p className="text-sm leading-relaxed text-ink-soft">{g.bottom.body}</p>
           </div>
-        </div>
-      </div>
+          <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
+            <Button asChild className="gap-1.5">
+              <Link href="/practice?start=written">{g.bottom.fullExam} <ArrowRight className="h-4 w-4" aria-hidden /></Link>
+            </Button>
+            <Button asChild variant="outline">
+              <Link href="/practice">{g.bottom.targeted}</Link>
+            </Button>
+          </div>
+        </section>
+      </NotebookPage>
     </div>
-  );
-}
-
-function HeroStat({ label, value, icon }: { label: string; value: number; icon: React.ReactNode }) {
-  return (
-    <div className="rounded-2xl border border-zinc-200/80 bg-white/70 dark:bg-zinc-900/70 dark:border-zinc-800 backdrop-blur p-4 text-center">
-      <div className="flex items-center justify-center gap-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400">
-        {icon}
-        {label}
-      </div>
-      <p className="mt-1 text-2xl lg:text-3xl font-bold tabular-nums text-zinc-900 dark:text-zinc-50">{value}</p>
-    </div>
-  );
-}
-
-function FilterPill({
-  active, onClick, label, chipClass,
-}: { active: boolean; onClick: () => void; label: string; chipClass?: string }) {
-  return (
-    <button
-      onClick={onClick}
-      className={cn(
-        "px-3 py-1.5 rounded-full text-xs font-medium border transition-all",
-        active
-          ? "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100 shadow-sm"
-          : cn(
-              "bg-white border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-800",
-              chipClass && !active && "border-transparent",
-              chipClass,
-            ),
-      )}
-    >
-      {label}
-    </button>
   );
 }

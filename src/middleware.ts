@@ -1,3 +1,4 @@
+import { NextResponse } from "next/server";
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 
 const isPublicRoute = createRouteMatcher([
@@ -11,10 +12,20 @@ const isPublicRoute = createRouteMatcher([
   "/tips",
 ]);
 
+const isApiRoute = createRouteMatcher(["/api(.*)", "/trpc(.*)"]);
+
 export default clerkMiddleware(async (auth, request) => {
-  if (!isPublicRoute(request)) {
-    await auth.protect();
+  if (isPublicRoute(request)) return;
+  // APIs answer a plain 401. auth.protect() would rewrite them to the 404 page,
+  // and a signed-out multipart POST (a photo or document for the tutor) then
+  // reaches that page as a form submission: Next looks for a Server Action and fails with a 500.
+  if (isApiRoute(request)) {
+    const { userId } = await auth();
+    if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return;
   }
+  // Pages: to sign-in.
+  await auth.protect();
 });
 
 export const config = {

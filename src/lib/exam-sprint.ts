@@ -68,6 +68,17 @@ const REHEARSAL: Record<ExamModulesValue, SprintTask[]> = {
   SPEAKING_LISTENING: ["topic", "listening"],
 };
 
+/** With no evidence yet, the order the welcome uses. */
+export const DEFAULT_WEAKEST_FIRST: Skill[] = ["writing", "speaking", "reading", "listening"];
+
+/** Skills from the lowest chance of passing to the highest. */
+export function weakestFirst(report: { skills: { skill: Skill; pPass: number }[] } | null | undefined): Skill[] {
+  return report ? [...report.skills].sort((a, b) => a.pPass - b.pPass).map((s) => s.skill) : DEFAULT_WEAKEST_FIRST;
+}
+
+/** The plan only takes over the dashboard's week plan in the last week (before that it can't tick anything off yet). */
+export const sprintOnDashboard = (stage: SprintStage) => stage === "rehearsal" || stage === "eve";
+
 /** The rehearsal for the module(s) still to pass, weakest skill first, then the light review for the eve. */
 export function sprintPlan(o: { modules: ExamModulesValue; level: ExamLevel; weakestFirst: Skill[]; activity: SprintActivity }): SprintItem[] {
   const rank = (task: SprintTask) =>
@@ -114,6 +125,13 @@ export const GENRE_GUIDE: Record<string, string> = {
   "formal email": "Clear subject line. Dear Mr/Ms X. Purpose in the first sentence. One paragraph per point. Polite close: Kind regards.",
   "informal letter": "Hi / Dear + first name. React to their news. One paragraph per point. Ask something back. Best wishes / Take care.",
   "informal email": "Hi + first name. React to their news. One paragraph per point. Ask something back. Speak soon / Cheers.",
+  // Foundation's genres.
+  "descriptive essay": "Title. Say what you're describing and why it matters to you. One paragraph per aspect, with specific detail. Close with your impression or feeling.",
+  "article (magazine or online)": "Catchy title. Hook the reader with a question or a surprising fact. Two or three short paragraphs, one idea each. End by speaking to the reader.",
+  "informal or neutral email or letter": "Greeting (Hi / Dear + name). Say why you're writing. One paragraph per point, friendly but clear. Ask something back. Best wishes / Kind regards.",
+  // ISE IV's own genres.
+  proposal: "Title + purpose. Background: the situation or problem. Each suggestion in a headed section, with its benefits. Likely objections and how to meet them. A clear recommendation.",
+  critique: "Introduce the work (what, by whom, context). Weigh its strengths and weaknesses with evidence. Place it in context or compare it. A balanced overall judgement.",
 };
 
 /** The AI part of the cheat sheet. */

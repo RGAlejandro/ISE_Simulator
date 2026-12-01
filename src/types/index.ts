@@ -422,6 +422,8 @@ export interface WritingDraftData {
   id: string;
   version: number;
   text: string;
+  /** Formal letters: addresses and date, apart from the counted text. */
+  heading?: string | null;
   wordCount: number;
   source: "typed" | "photo";
   secondsUsed: number | null;

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertCircle, Check, CreditCard, Loader2 } from "lucide-react";
+import { AlertCircle, ArrowRight, Check, CreditCard, Loader2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NotebookHeader, NotebookPage, Stamp } from "@/components/notebook/notebook";
 import { useI18n } from "@/components/i18n/language-provider";
@@ -138,6 +138,20 @@ export function PricingClient({ signedIn, isPro, isAdmin, renewsAt, canceled, te
             <CreditCard className="mt-0.5 h-4 w-4 shrink-0" /> {p.testMode}
           </p>
         )}
+        {/* Teams isn't in the header for learners without a class: teachers find it here (and in the footer). */}
+        <section id="teams" className="mt-12 flex scroll-mt-24 flex-col gap-4 border-y-2 border-ink py-6 sm:flex-row sm:items-center">
+          <Users className="hidden h-6 w-6 shrink-0 text-ink sm:block" aria-hidden />
+          <div className="min-w-0 flex-1 space-y-1">
+            <h2 className="font-display text-xl font-semibold text-ink">{p.teams.title}</h2>
+            <p className="max-w-2xl text-sm leading-relaxed text-ink-soft">{dict.teams.subtitle}</p>
+          </div>
+          <Button asChild variant="outline" className="shrink-0 gap-1.5">
+            <Link href={signedIn ? "/teams" : `/sign-in?redirect_url=${encodeURIComponent("/teams")}`}>
+              {p.teams.cta} <ArrowRight className="h-4 w-4" aria-hidden />
+            </Link>
+          </Button>
+        </section>
+
         {!signedIn && (
           <p className="mt-4 text-sm text-ink-soft">
             <Link href="/sign-in" className="underline decoration-rule decoration-2 underline-offset-4 hover:decoration-marker">{dict.nav.signIn}</Link>

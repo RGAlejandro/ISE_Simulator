@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import type { CefrBand } from "@/lib/prompts/vocabulary";
 import { QUIZ_SENSES, buildListQuiz, canQuiz, quizPool, type ListQuizQuestion, type QuizSense, type QuizWord } from "@/lib/vocab-quiz";
+import { deckTitle } from "@/lib/vocab-study";
 import type { VocabCard } from "@/types";
 
 interface StudyCard extends VocabCard {
@@ -25,8 +26,8 @@ interface StudyCard extends VocabCard {
 }
 
 interface Props {
-  listName: string;
-  listEmoji: string;
+  /** The list(s) being studied; the unfiled words come with an empty name. */
+  lists: { name: string; emoji: string }[];
   cards: StudyCard[];
   /** The learner's other saved words: wrong options for the quiz when the list is short. */
   extraWords: QuizWord[];
@@ -75,7 +76,7 @@ function shuffle<T>(arr: T[]): T[] {
   return a;
 }
 
-export function StudyClient({ listName, listEmoji, cards: initialCards, extraWords }: Props) {
+export function StudyClient({ lists, cards: initialCards, extraWords }: Props) {
   const [cards, setCards] = useState(() => shuffle(initialCards));
   const [phase, setPhase] = useState<Phase>("mode");
   const [mode, setMode] = useState<StudyMode>("flashcards");
@@ -96,6 +97,9 @@ export function StudyClient({ listName, listEmoji, cards: initialCards, extraWor
 
   const { speak, isPlaying } = useEnglishTTS();
   const { dict, t } = useI18n();
+  // Several lists: their names together, and a mixed-deck icon.
+  const listName = deckTitle(lists.map((l) => l.name || dict.vocab.multiStudy.unfiled));
+  const listEmoji = lists.length === 1 ? lists[0].emoji : "🧩";
   const quizReady = useMemo(() => canQuiz(quizPool(initialCards, extraWords)), [initialCards, extraWords]);
 
   const currentCard = cards[index];
@@ -197,10 +201,17 @@ export function StudyClient({ listName, listEmoji, cards: initialCards, extraWor
             </Link>
             <div className="flex items-center gap-2">
               <span className="text-xl">{listEmoji}</span>
-              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 truncate max-w-[160px]">{listName}</span>
+              <span title={listName} className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 truncate max-w-[160px]">{listName}</span>
             </div>
             <span className="text-xs text-zinc-400 font-mono">{cards.length}</span>
           </div>
+
+          {lists.length > 1 && (
+            <div className="rounded-xl border border-amber-200/70 dark:border-amber-900/60 bg-amber-50/60 dark:bg-amber-950/20 px-3.5 py-2.5 text-xs text-zinc-600 dark:text-zinc-300">
+              <p className="font-semibold text-zinc-800 dark:text-zinc-100">{t("vocab.multiStudy.mixed", { lists: lists.length, words: initialCards.length })}</p>
+              <p className="mt-0.5 leading-relaxed">{lists.map((l) => `${l.emoji} ${l.name || dict.vocab.multiStudy.unfiled}`).join("  ·  ")}</p>
+            </div>
+          )}
 
           <div className="text-center space-y-1 pt-2">
             <h2 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">{g.chooseMode}</h2>
@@ -256,7 +267,7 @@ export function StudyClient({ listName, listEmoji, cards: initialCards, extraWor
               </Link>
               <div className="flex items-center gap-2">
                 <span className="text-xl">{listEmoji}</span>
-                <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 truncate max-w-[160px]">{listName}</span>
+                <span title={listName} className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 truncate max-w-[160px]">{listName}</span>
               </div>
               <span className="text-xs text-zinc-400 font-mono">{index + 1}/{cards.length}</span>
             </div>

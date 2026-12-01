@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useEffect, useRef } from "react";
 import Link from "next/link";
+import { MultiListPicker } from "@/components/vocabulary/multi-list-picker";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -28,6 +29,7 @@ import {
   ArrowRight,
   Repeat,
   Camera,
+  Layers,
 } from "lucide-react";
 
 const CEFR_LEVELS: CefrBand[] = ["A1", "A2", "B1", "B2", "C1", "C2"];
@@ -63,6 +65,7 @@ export function VocabularyClient({ reviewDue, isPro }: { reviewDue: number; isPr
 
   // Save / lists state
   const [lists, setLists] = useState<VocabularyListData[]>([]);
+  const [multiOpen, setMultiOpen] = useState(false);
   const [savedMap, setSavedMap] = useState<Map<string, string | null>>(new Map()); // english (lower) -> listId
   const [saveOpen, setSaveOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -440,6 +443,12 @@ export function VocabularyClient({ reviewDue, isPro }: { reviewDue: number; isPr
               <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300 text-center">
                 Or practise with your saved lists
               </p>
+              {lists.filter((l) => l.wordCount > 0).length >= 2 && (
+                <Button variant="outline" onClick={() => setMultiOpen(true)} className="w-full gap-2 border-amber-300 dark:border-amber-800">
+                  <Layers className="h-4 w-4 text-amber-600" />
+                  {dict.vocab.multiStudy.open}
+                </Button>
+              )}
               <div className="space-y-2">
                 {lists.map((l) => (
                   <Link key={l.id} href={`/vocabulary/study/${l.id}`} className="block">
@@ -465,6 +474,15 @@ export function VocabularyClient({ reviewDue, isPro }: { reviewDue: number; isPr
             <p className="text-center text-xs text-amber-600 dark:text-amber-400">
               Your browser doesn&apos;t support speech synthesis. Pronunciation playback will be unavailable.
             </p>
+          )}
+
+          {multiOpen && (
+            <MultiListPicker
+              open
+              onOpenChange={setMultiOpen}
+              lists={lists}
+              unfiledCount={[...savedMap.values()].filter((listId) => listId === null).length}
+            />
           )}
         </div>
       </div>

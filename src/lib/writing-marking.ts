@@ -17,8 +17,10 @@ export async function markWritingText(opts: {
   locale: string;
   /** The previous version, for a rewrite: the marker compares against its scores. */
   previous?: { version: number; feedback: WritingEvaluation } | null;
+  /** Formal letters: the heading written apart (not counted, not marked for errors). */
+  heading?: string;
 }): Promise<{ evaluation: WritingEvaluation; score: number; wordCount: number } | null> {
-  const { level, taskType, genre, task, text, locale, previous } = opts;
+  const { level, taskType, genre, task, text, locale, previous, heading } = opts;
   const criteria = CRITERIA_FOR_TASK[taskType];
   const wordCount = countWords(text);
   const prompt = getWritingEvaluationPrompt({
@@ -30,6 +32,7 @@ export async function markWritingText(opts: {
     wordCount,
     locale,
     criteria,
+    heading,
     previous: previous
       ? {
           version: previous.version,

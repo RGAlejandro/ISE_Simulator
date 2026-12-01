@@ -13,7 +13,10 @@ import { FeedbackView, TaskCard, BAND_STYLES } from "@/components/writing/feedba
 import { SourceTexts } from "@/components/writing/source-texts";
 import { PhraseBank } from "@/components/writing/phrase-bank";
 import { phraseForInsert } from "@/lib/writing-phrases";
-import { MAX_DRAFTS, MIN_SUBMIT_WORDS, bandFromScore, countWords, countStruck, countInserted } from "@/lib/writing";
+import {
+  MAX_DRAFTS, MAX_HEADING_CHARS, MIN_SUBMIT_WORDS, bandFromScore, countWords, countStruck, countInserted,
+  hasLetterHeading, letterParts, splitLetterHeading,
+} from "@/lib/writing";
 import { cn } from "@/lib/utils";
 import type { WritingDraftData, WritingTaskContent, WritingTaskType } from "@/types";
 
@@ -57,6 +60,9 @@ export function WritingWorkspaceClient({
   const [mode, setMode] = useState<Mode>(initialMode);
 
   const [text, setText] = useState(latest?.text ?? "");
+  // Formal letters: addresses and date go in their own box, outside the word count (as in Trinity).
+  const letter = hasLetterHeading(genre, task.prompt);
+  const [heading, setHeading] = useState("");
   const [inputKind, setInputKind] = useState<InputKind>("typed");
   const [source, setSource] = useState<InputKind>("typed");
   const [photos, setPhotos] = useState<{ file: File; url: string }[]>([]);
@@ -74,6 +80,7 @@ export function WritingWorkspaceClient({
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const storageKey = `ise-writing-${practiceId}-v${nextVersion}`;
+  const headingKey = `${storageKey}-heading`;
 
   // Restore an unsent draft for this version (autosaved below).
   useEffect(() => {
@@ -81,10 +88,12 @@ export function WritingWorkspaceClient({
     try {
       const stored = window.localStorage.getItem(storageKey);
       if (stored) setText(stored);
+      const storedHeading = window.localStorage.getItem(headingKey);
+      if (storedHeading) setHeading(storedHeading);
     } catch {
       /* storage unavailable */
     }
-  }, [phase, storageKey]);
+  }, [phase, storageKey, headingKey]);
 
   // Autosave while writing.
   useEffect(() => {
@@ -92,12 +101,13 @@ export function WritingWorkspaceClient({
     const id = setTimeout(() => {
       try {
         if (text.trim() && text !== latest?.text) window.localStorage.setItem(storageKey, text);
+        if (letter) window.localStorage.setItem(headingKey, heading);
       } catch {
         /* storage unavailable */
       }
     }, 600);
     return () => clearTimeout(id);
-  }, [text, phase, storageKey, latest?.text]);
+  }, [text, heading, letter, phase, storageKey, headingKey, latest?.text]);
 
   // Clock tick for the exam timer.
   useEffect(() => {
@@ -106,7 +116,8 @@ export function WritingWorkspaceClient({
     return () => clearInterval(id);
   }, [timerStart, phase]);
 
-  const words = countWords(text);
+  // A heading typed into the letter box (before "Dear …") doesn't count either.
+  const words = countWords(letter ? letterParts(heading, text).body : text);
   const { min, max } = task.wordLimit;
   const remaining = timerStart === null ? task.minutes * 60 : task.minutes * 60 - Math.floor((Math.max(now, timerStart) - timerStart) / 1000);
 
@@ -116,10 +127,19 @@ export function WritingWorkspaceClient({
     setNow(ts);
   };
 
-  const onType = (value: string) => {
-    setText(value);
+  const startedTyping = () => {
     if (typingStart === null) setTypingStart(Date.now());
     if (mode === "exam" && timerStart === null) startTimer();
+  };
+
+  const onType = (value: string) => {
+    setText(value);
+    startedTyping();
+  };
+
+  const onHeading = (value: string) => {
+    setHeading(value.slice(0, MAX_HEADING_CHARS));
+    startedTyping();
   };
 
   const insertPhrase = (phrase: string) => {
@@ -167,7 +187,14 @@ export function WritingWorkspaceClient({
       const res = await fetch(`/api/writing/${practiceId}/transcribe`, { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
-      setText(data.text);
+      // A handwritten letter comes as one text: the part before "Dear …" goes to the heading box.
+      if (letter) {
+        const parts = splitLetterHeading(data.text);
+        setHeading(parts.heading);
+        setText(parts.body);
+      } else {
+        setText(data.text);
+      }
       setSource("photo");
       setIllegible(data.illegible ?? 0);
     } catch (err) {
@@ -189,6 +216,7 @@ export function WritingWorkspaceClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text,
+          ...(letter ? { heading } : {}),
           source,
           secondsUsed: started ? Math.round((Date.now() - started) / 1000) : undefined,
           locale,
@@ -198,6 +226,7 @@ export function WritingWorkspaceClient({
       if (!res.ok) throw new Error(data.error);
       try {
         window.localStorage.removeItem(storageKey);
+        window.localStorage.removeItem(headingKey);
       } catch {
         /* storage unavailable */
       }
@@ -219,7 +248,10 @@ export function WritingWorkspaceClient({
 
   const startRewrite = () => {
     if (!latest || !canRewrite) return;
-    setText(latest.text);
+    // Letters marked before the heading box existed have it at the top of the text.
+    const parts = letter ? (latest.heading != null ? { heading: latest.heading, body: latest.text } : splitLetterHeading(latest.text)) : null;
+    setText(parts ? parts.body : latest.text);
+    setHeading(parts?.heading ?? "");
     setSource(latest.source);
     setInputKind("typed");
     setPhase("write");
@@ -550,15 +582,41 @@ export function WritingWorkspaceClient({
                           )}
                         </div>
                       )}
+                      {letter && (
+                        <div className="space-y-1.5">
+                          <label htmlFor="letter-heading" className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                            <span className="text-xs font-semibold uppercase tracking-wide text-zinc-500">{w.headingLabel}</span>
+                            <span className="text-[11px] text-zinc-500">{w.headingNotCounted}</span>
+                          </label>
+                          <textarea
+                            id="letter-heading"
+                            value={heading}
+                            onChange={(e) => onHeading(e.target.value)}
+                            placeholder={w.headingPlaceholder}
+                            spellCheck={false}
+                            autoCorrect="off"
+                            autoCapitalize="words"
+                            rows={7}
+                            className="w-full resize-y rounded-xl border border-dashed border-zinc-300 dark:border-zinc-700 bg-[var(--paper)] dark:bg-zinc-950 px-4 py-3 font-serif text-sm sm:text-[15px] leading-7 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-500/60"
+                          />
+                        </div>
+                      )}
+                      {letter && (
+                        <label htmlFor="letter-body" className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 pt-1">
+                          <span className="text-xs font-semibold uppercase tracking-wide text-zinc-500">{w.letterBodyLabel}</span>
+                          <span className="text-[11px] text-zinc-500">{w.letterBodyCounted}</span>
+                        </label>
+                      )}
                       <textarea
+                        id={letter ? "letter-body" : undefined}
                         ref={textareaRef}
                         value={text}
                         onChange={(e) => onType(e.target.value)}
-                        placeholder={w.editorPlaceholder}
+                        placeholder={letter ? w.letterBodyPlaceholder : w.editorPlaceholder}
                         spellCheck={false}
                         autoCorrect="off"
                         autoCapitalize="sentences"
-                        rows={18}
+                        rows={letter ? 14 : 18}
                         className="w-full resize-y rounded-xl border border-zinc-200 dark:border-zinc-800 bg-[var(--paper)] dark:bg-zinc-950 px-4 py-3 font-serif text-[15px] sm:text-base leading-8 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-500/60"
                       />
                     </div>

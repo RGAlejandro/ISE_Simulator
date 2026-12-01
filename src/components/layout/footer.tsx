@@ -26,6 +26,7 @@ export function Footer() {
               <li><Link href="/dashboard" className="text-sm text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100">{t("nav.dashboard")}</Link></li>
               <li><Link href="/pricing" className="text-sm text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100">{t("nav.pricing")}</Link></li>
               <li><Link href="/tips" className="text-sm text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100">{t("nav.tips")}</Link></li>
+              <li><Link href="/pricing#teams" className="text-sm text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100">{t("footer.forTeachers")}</Link></li>
             </ul>
           </div>
 

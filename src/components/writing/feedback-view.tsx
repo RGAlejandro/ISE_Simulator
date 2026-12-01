@@ -193,6 +193,14 @@ export function FeedbackView({ draft, previous, taskType, task, cefr }: Props) {
                 <span className="inline-flex items-center gap-1.5"><span className="underline decoration-wavy decoration-red-500 decoration-2 underline-offset-4">abc</span>{w.legendError}</span>
                 <span className="inline-flex items-center gap-1.5"><span className="underline decoration-dotted decoration-amber-500 decoration-2 underline-offset-4">abc</span>{w.legendUpgrade}</span>
               </div>
+              {draft.heading && (
+                <div className="mb-5 border-b border-dashed border-zinc-200 dark:border-zinc-800 pb-4">
+                  <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+                    {w.headingLabel} <span className="normal-case tracking-normal">· {w.headingNotCounted}</span>
+                  </p>
+                  <p className="whitespace-pre-line font-serif text-sm leading-7 text-zinc-600 dark:text-zinc-400">{draft.heading}</p>
+                </div>
+              )}
               <AnnotatedText
                 text={draft.text}
                 issues={fb.issues}

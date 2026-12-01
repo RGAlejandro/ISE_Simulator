@@ -9,6 +9,7 @@ import { useI18n } from "@/components/i18n/language-provider";
 import { bandFromScore } from "@/lib/writing";
 import { cn } from "@/lib/utils";
 import type { PlanPhase, PlanTarget } from "@/lib/study-plan";
+import type { SprintItem, SprintStage } from "@/lib/exam-sprint";
 import type { ExamLevel, WritingTaskType } from "@/types";
 
 export type ExamModulesValue = "BOTH" | "READING_WRITING" | "SPEAKING_LISTENING";
@@ -34,6 +35,8 @@ export interface ExamPlanData {
     writingScores: number[];
     genresCovered: number;
     genresTotal: number;
+    /** The last week: the exam plan's checklist, which replaces the weekly targets. */
+    sprint: { stage: SprintStage; items: SprintItem[] } | null;
   } | null;
 }
 
@@ -241,12 +244,20 @@ export function WeekPlan({ data }: { data: ExamPlanData }) {
   );
 }
 
-/** Today's plan items (vocabulary review, suggested writing) as list rows. */
+/**
+ * Today's plan items (vocabulary review, then the next thing to do) as list
+ * rows. In the last week the next thing comes from the exam plan: the first
+ * task not done yet of the current block (the eve only has light review).
+ */
 export function TodayItems({ data }: { data: ExamPlanData }) {
   const { dict, t } = useI18n();
   const p = dict.dashboard.plan;
   if (!data.goal || !data.plan || data.plan.phase === "examDay" || data.plan.phase === "past") return null;
   const { plan, goal } = data;
+  const sprint = plan.sprint;
+  const block = sprint?.stage === "eve" ? "eve" : "rehearsal";
+  // The vocabulary task is the review row already.
+  const next = sprint?.items.find((i) => !i.done && i.block === block && i.task !== "vocabulary");
   return (
     <>
       {plan.dueToday > 0 ? (
@@ -256,7 +267,9 @@ export function TodayItems({ data }: { data: ExamPlanData }) {
           <Check className="h-4 w-4" /> <span className="line-through decoration-ink-soft/50">{p.todayReviewDone}</span>
         </li>
       ) : null}
-      {data.focus.examModules === "SPEAKING_LISTENING" ? (
+      {next ? (
+        <TodayRow href={next.href} label={dict.sprint.task[next.task]} meta={dict.sprint.navLabel} />
+      ) : sprint?.stage === "eve" ? null : data.focus.examModules === "SPEAKING_LISTENING" ? (
         <TodayRow href="/exam/oral/setup?mode=live" label={dict.live.ctaPractice} meta={dict.goal.modules.SPEAKING_LISTENING} />
       ) : plan.wroteToday ? (
         <li className="flex items-center gap-3 py-3 text-sm text-ink-soft">

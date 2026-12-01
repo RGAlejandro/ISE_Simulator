@@ -5,7 +5,7 @@ import { conversationSubjectAreas } from "@/lib/prompts/oral-exam";
 import { daysUntil } from "@/lib/study-plan";
 import { QUIZ_TYPE } from "@/lib/quiz";
 import { LESSON_TYPE } from "@/lib/teacher";
-import { type ExamModulesValue, type Skill, type TargetBandValue } from "@/lib/readiness";
+import { type ExamModulesValue, type TargetBandValue } from "@/lib/readiness";
 import { loadLearnerProfile } from "@/lib/learner-profile-server";
 import {
   sanitizeSheet,
@@ -13,8 +13,10 @@ import {
   sprintPlan,
   sprintStage,
   sprintWindows,
+  weakestFirst,
   type ExamSheet,
   type SheetMistake,
+  type SprintActivity,
   type SprintItem,
   type SprintStage,
 } from "@/lib/exam-sprint";
@@ -50,9 +52,6 @@ export interface ExamSprint {
   sheet: SavedSheet | null;
 }
 
-/** Skills weakest first; with no evidence, the order the welcome uses. */
-const DEFAULT_ORDER: Skill[] = ["writing", "speaking", "reading", "listening"];
-
 export function examFormat(level: ExamLevel): ExamFormat {
   const spec = getLevelSpec(level);
   return {
@@ -65,6 +64,20 @@ export function examFormat(level: ExamLevel): ExamFormat {
   };
 }
 
+/** What the learner has done in each block's window (the rehearsal week, the eve). */
+export async function getSprintActivity(userId: string, examDate: Date): Promise<SprintActivity> {
+  const { rehearsalSince, eveSince } = sprintWindows(examDate);
+  const [mock, topic, writing, listening, mistakes, vocabulary] = await Promise.all([
+    prisma.writtenExam.count({ where: { userId, mode: "FULL", status: "EVALUATED", createdAt: { gte: rehearsalSince } } }),
+    prisma.oralExam.count({ where: { userId, status: "EVALUATED", selectedTasks: { has: "TOPIC" }, createdAt: { gte: rehearsalSince } } }),
+    prisma.writingDraft.count({ where: { version: 1, createdAt: { gte: rehearsalSince }, practice: { userId } } }),
+    prisma.listeningSession.count({ where: { userId, status: "COMPLETED", createdAt: { gte: rehearsalSince } } }),
+    prisma.grammarSession.count({ where: { userId, exerciseType: { in: [QUIZ_TYPE, LESSON_TYPE] }, completedAt: { gte: eveSince } } }),
+    prisma.reviewLog.count({ where: { userId, createdAt: { gte: eveSince } } }),
+  ]);
+  return { mock: mock > 0, topic: topic > 0, writing: writing > 0, listening: listening > 0, mistakes: mistakes > 0, vocabulary: vocabulary > 0 };
+}
+
 /** Everything the exam plan page needs, or null without an exam date and level. */
 export async function loadExamSprint(
   user: { id: string; examDate: Date | null; examLevel: ExamLevel | null; examModules: ExamModulesValue; targetBand: TargetBandValue },
@@ -73,16 +86,10 @@ export async function loadExamSprint(
   if (!user.examDate || !user.examLevel) return null;
   const level = user.examLevel;
   const userId = user.id;
-  const { rehearsalSince, eveSince } = sprintWindows(user.examDate);
 
-  const [profile, mock, topic, writing, listening, mistakes, vocabulary, lastOral, last] = await Promise.all([
+  const [profile, activity, lastOral, last] = await Promise.all([
     loadLearnerProfile(user, now),
-    prisma.writtenExam.count({ where: { userId, mode: "FULL", status: "EVALUATED", createdAt: { gte: rehearsalSince } } }),
-    prisma.oralExam.count({ where: { userId, status: "EVALUATED", selectedTasks: { has: "TOPIC" }, createdAt: { gte: rehearsalSince } } }),
-    prisma.writingDraft.count({ where: { version: 1, createdAt: { gte: rehearsalSince }, practice: { userId } } }),
-    prisma.listeningSession.count({ where: { userId, status: "COMPLETED", createdAt: { gte: rehearsalSince } } }),
-    prisma.grammarSession.count({ where: { userId, exerciseType: { in: [QUIZ_TYPE, LESSON_TYPE] }, completedAt: { gte: eveSince } } }),
-    prisma.reviewLog.count({ where: { userId, createdAt: { gte: eveSince } } }),
+    getSprintActivity(userId, user.examDate),
     prisma.oralExam.findFirst({
       where: { userId, OR: [{ topicGeneral: { not: null } }, { topicDetailed: { not: null } }] },
       orderBy: { createdAt: "desc" },
@@ -91,9 +98,6 @@ export async function loadExamSprint(
     prisma.examSheet.findFirst({ where: { userId }, orderBy: { createdAt: "desc" } }),
   ]);
 
-  const weakestFirst = profile.readiness
-    ? [...profile.readiness.skills].sort((a, b) => a.pPass - b.pPass).map((s) => s.skill)
-    : DEFAULT_ORDER;
   const mistakesList = sheetMistakes(profile.errors);
   const content = last && last.level === level ? sanitizeSheet(last.content, mistakesList.map((m) => m.tag)) : null;
   const daysLeft = daysUntil(user.examDate, now);
@@ -105,12 +109,7 @@ export async function loadExamSprint(
     examDate: user.examDate.toISOString().slice(0, 10),
     daysLeft,
     stage: sprintStage(daysLeft),
-    items: sprintPlan({
-      modules: user.examModules,
-      level,
-      weakestFirst,
-      activity: { mock: mock > 0, topic: topic > 0, writing: writing > 0, listening: listening > 0, mistakes: mistakes > 0, vocabulary: vocabulary > 0 },
-    }),
+    items: sprintPlan({ modules: user.examModules, level, weakestFirst: weakestFirst(profile.readiness), activity }),
     format: examFormat(level),
     mistakes: mistakesList,
     topic: last?.topic || [lastOral?.topicGeneral, lastOral?.topicDetailed].filter(Boolean).join("\n\n"),

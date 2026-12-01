@@ -1,17 +1,20 @@
 import { test, expect } from "@playwright/test";
 
-test.describe("Tips & Guides page", () => {
-  test("renders hero + 6 section cards", async ({ page }) => {
+test.describe("Exam guide (/tips)", () => {
+  test.beforeEach(async ({ page, context }) => {
+    await context.clearCookies();
     await page.goto("/tips");
+  });
 
-    // Hero title
+  test("renders the timeline and every section", async ({ page }) => {
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /minute by minute|minuto a minuto|minute par minute/i })).toBeVisible();
 
-    // 6 sections (slugs hard-coded in tips-client.tsx)
     const slugs = [
       "reading-tasks",
       "reading-into-writing",
       "extended-writing",
+      "genres",
       "oral-topic",
       "oral-conversation",
       "exam-strategy",
@@ -21,29 +24,35 @@ test.describe("Tips & Guides page", () => {
     }
   });
 
-  test("filter pill 'Reading' hides non-reading sections", async ({ page }) => {
-    await page.goto("/tips");
-
-    // Click the Reading filter (use the chip in sticky bar, not a heading)
-    const readingPill = page.getByRole("button", { name: /^Reading · \d+$|^Lectura · \d+$|^Lecture · \d+$/i }).first();
-    await readingPill.click();
-
-    // Reading section still visible
+  test("the Reading & Writing filter hides the speaking sections", async ({ page }) => {
+    await page.getByRole("button", { name: /^Reading & Writing · \d+$/ }).click();
     await expect(page.locator("#reading-tasks")).toBeVisible();
-
-    // Oral conversation section should not be present in the DOM after filter
     await expect(page.locator("#oral-conversation")).toHaveCount(0);
   });
 
-  test("examiner quote + bottom CTA visible when no filter applied", async ({ page }) => {
-    await page.goto("/tips");
+  test("the level changes the timeline: no Collaborative task before ISE II", async ({ page }) => {
+    await page.getByRole("button", { name: /^ISE I \(B1\)$/ }).click();
+    await expect(page.getByText("Collaborative", { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: /^ISE III \(C1\)$/ }).click();
+    await expect(page.getByText("Collaborative", { exact: true })).toHaveCount(1);
+  });
 
-    await expect(
-      page.getByText(/From an ISE Examiner|De un examinador|D'un examinateur/i),
-    ).toBeVisible();
+  test("answering a section's myth-or-fact marks it as read, and it's remembered", async ({ page }) => {
+    const section = page.locator("#reading-tasks");
+    for (let i = 0; i < 3; i++) {
+      await section.getByRole("button", { name: /^(Myth|Mito|Mythe)$/ }).nth(i).click();
+    }
+    await expect(section.getByText(/^(Read|Leído|Lu)$/)).toBeVisible();
+    await page.reload();
+    await expect(page.locator("#reading-tasks").getByText(/^(Read|Leído|Lu)$/)).toBeVisible();
+  });
 
-    await expect(
-      page.getByRole("link", { name: /Start a Full Exam|examen completo|examen complet/i }).first(),
-    ).toBeVisible();
+  test("tapping a marked mistake shows its correction", async ({ page }) => {
+    await page.locator("#extended-writing").getByRole("button", { name: "depends of" }).click();
+    await expect(page.locator("#extended-writing").getByText("depends on", { exact: true })).toBeVisible();
+  });
+
+  test("bottom call to action", async ({ page }) => {
+    await expect(page.getByRole("link", { name: /Start a full exam|examen completo|examen complet/i }).first()).toBeVisible();
   });
 });

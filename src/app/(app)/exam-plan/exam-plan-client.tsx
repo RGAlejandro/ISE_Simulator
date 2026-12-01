@@ -2,48 +2,18 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { AlertCircle, Check, Lightbulb, Loader2, Lock, Sparkles } from "lucide-react";
+import { AlertCircle, Lightbulb, Loader2, Lock, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/i18n/language-provider";
 import { InkLink, NotebookHeader, NotebookPage, Section } from "@/components/notebook/notebook";
 import { useTagLabel } from "@/components/teacher/teacher-parts";
 import { CheatSheetPdfButton } from "@/components/exam-plan/cheat-sheet-pdf";
-import { GENRE_GUIDE, MAX_TOPIC_CHARS, type ExamSheet, type SprintItem } from "@/lib/exam-sprint";
+import { SprintBlock, SprintChecklist } from "@/components/exam-plan/sprint-checklist";
+import { MAX_TOPIC_CHARS, type ExamSheet } from "@/lib/exam-sprint";
 import type { ExamSprint, SavedSheet } from "@/lib/exam-sprint-server";
 import { cn } from "@/lib/utils";
 
 const eyebrow = "text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-soft";
-const DAY_MS = 86_400_000;
-
-function PlanItem({ item, label }: { item: SprintItem; label: string }) {
-  return (
-    <li>
-      <Link href={item.href} className="group flex items-start gap-3 py-2.5">
-        <span
-          aria-hidden
-          className={cn("mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-[4px] border-2", item.done ? "border-ink bg-ink text-paper" : "border-ink-soft/50")}
-        >
-          {item.done && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
-        </span>
-        <span className={cn("text-sm text-ink decoration-marker decoration-2 underline-offset-4 group-hover:underline", item.done && "text-ink-soft line-through decoration-ink-soft/50")}>
-          {label}
-        </span>
-      </Link>
-    </li>
-  );
-}
-
-function Block({ title, when, children }: { title: string; when: string; children: React.ReactNode }) {
-  return (
-    <div className="space-y-2">
-      <div>
-        <p className="font-display text-lg font-semibold text-ink">{title}</p>
-        <p className="text-xs uppercase tracking-[0.12em] text-ink-soft first-letter:uppercase">{when}</p>
-      </div>
-      {children}
-    </div>
-  );
-}
 
 export function ExamPlanClient({ sprint, isPro }: { sprint: ExamSprint | null; isPro: boolean }) {
   const { dict, t, locale } = useI18n();
@@ -91,9 +61,8 @@ export function ExamPlanClient({ sprint, isPro }: { sprint: ExamSprint | null; i
     }
   };
 
-  const { stage, daysLeft, items, format, mistakes, level } = sprint;
+  const { stage, daysLeft, items, mistakes, level } = sprint;
   const examDay = new Date(`${sprint.examDate}T00:00:00`);
-  const eve = new Date(examDay.getTime() - DAY_MS);
   const fmt = (d: Date, withWeekday = true) =>
     d.toLocaleDateString(locale, withWeekday ? { weekday: "long", day: "numeric", month: "long" } : { day: "numeric", month: "long" });
   const done = items.filter((i) => i.done).length;
@@ -130,23 +99,13 @@ export function ExamPlanClient({ sprint, isPro }: { sprint: ExamSprint | null; i
         )}
             <Section n={1} title={s.planTitle} eyebrow={t("sprint.progress", { done, total: items.length })}>
               <div className="grid gap-10 lg:grid-cols-3">
-                <Block title={s.blockRehearsal} when={t("sprint.blockRehearsalWhen", { date: fmt(eve, false) })}>
-                  <ul className="divide-y divide-rule border-y border-rule">
-                    {items.filter((i) => i.block === "rehearsal").map((i) => <PlanItem key={i.task} item={i} label={s.task[i.task]} />)}
-                  </ul>
-                </Block>
-                <Block title={s.blockEve} when={fmt(eve)}>
-                  <ul className="divide-y divide-rule border-y border-rule">
-                    {items.filter((i) => i.block === "eve").map((i) => <PlanItem key={i.task} item={i} label={s.task[i.task]} />)}
-                  </ul>
-                  <p className="pt-1 text-xs text-ink-soft">{s.eveNote}</p>
-                </Block>
-                <Block title={s.blockExamDay} when={fmt(examDay)}>
+                <SprintChecklist items={items} examDate={sprint.examDate} className="md:grid-cols-2 lg:col-span-2" />
+                <SprintBlock title={s.blockExamDay} when={fmt(examDay)}>
                   <ol className="list-decimal space-y-2 pl-5 text-sm leading-snug text-ink marker:text-ink-soft">
                     {[s.examDayStep1, s.examDayStep2, s.examDayStep3, s.examDayStep4].map((step) => <li key={step}>{step}</li>)}
                   </ol>
                   <InkLink href={liveHref} className="pt-1">{s.warmUp}</InkLink>
-                </Block>
+                </SprintBlock>
               </div>
             </Section>
 
@@ -272,49 +231,11 @@ export function ExamPlanClient({ sprint, isPro }: { sprint: ExamSprint | null; i
                   </div>
                 )}
 
-                <div className="grid gap-10 lg:grid-cols-2">
-                  <div className="space-y-2">
-                    <p className={eyebrow}>{t("sprint.formatTitle", { level: sprint.levelLabel })}</p>
-                    <p className="font-semibold text-ink">{s.rw} <span className="font-normal text-ink-soft">· {t("sprint.rwDuration", { n: format.rwMinutes })}</span></p>
-                    <ul className="space-y-1 text-sm text-ink">
-                      <li>{s.rwTask1}</li>
-                      <li>{s.rwTask2}</li>
-                      <li>{t("sprint.rwTask3", format.task3Words)}</li>
-                      <li>{t("sprint.rwTask4", format.task4Words)}</li>
-                    </ul>
-                    <p className="text-xs leading-relaxed text-ink-soft">{s.task3Tip}</p>
-                    <p className="pt-3 font-semibold text-ink">{s.sl}</p>
-                    <ul className="space-y-1 text-sm text-ink">
-                      {format.oral.map((o) => (
-                        <li key={o.task} className="flex justify-between gap-4 border-b border-dotted border-rule pb-1">
-                          <span>{s.oralTask[o.task as keyof typeof s.oralTask] ?? o.task}</span>
-                          <span className="tabular-nums text-ink-soft">{t("sprint.minutes", { n: o.minutes })}</span>
-                        </li>
-                      ))}
-                    </ul>
-                    {format.subjectAreas.length > 0 && (
-                      <>
-                        <p className="pt-2 text-xs text-ink-soft">{s.subjectAreas}</p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {format.subjectAreas.map((a) => (
-                            <span key={a} className="rounded-full border border-rule px-2.5 py-0.5 text-xs text-ink">{a}</span>
-                          ))}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                  <div className="space-y-2">
-                    <p className={eyebrow}>{s.genresTitle}</p>
-                    <ul className="divide-y divide-rule border-y border-rule">
-                      {format.genres.filter((g) => GENRE_GUIDE[g]).map((g) => (
-                        <li key={g} className="py-2 text-sm">
-                          <span className="font-semibold capitalize text-ink">{g}: </span>
-                          <span className="text-ink-soft">{GENRE_GUIDE[g]}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
+                {/* The format and how to build each writing live in the exam guide (one place for "what the exam is like"). */}
+                <p className="text-sm text-ink-soft">
+                  {s.formatInGuide}{" "}
+                  <InkLink href="/tips#genres" className="ml-1">{s.formatInGuideLink}</InkLink>
+                </p>
               </div>
             </Section>
       </NotebookPage>

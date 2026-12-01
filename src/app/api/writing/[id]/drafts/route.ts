@@ -3,7 +3,7 @@ import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/user";
 import { awardXp, type AwardResult } from "@/lib/gamification-server";
-import { MAX_DRAFTS, MAX_TEXT_CHARS, MIN_SUBMIT_WORDS, countWords, stripStruck } from "@/lib/writing";
+import { MAX_DRAFTS, MAX_HEADING_CHARS, MAX_TEXT_CHARS, MIN_SUBMIT_WORDS, countWords, hasLetterHeading, letterParts, stripStruck } from "@/lib/writing";
 import { markWritingText } from "@/lib/writing-marking";
 import type { ExamLevel, WritingDraftData, WritingEvaluation, WritingTaskContent, WritingTaskType } from "@/types";
 
@@ -35,11 +35,21 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
 
     const body = await req.json();
-    const { text: rawText, source, secondsUsed, locale = "es" } = body as {
-      text?: string; source?: string; secondsUsed?: number; locale?: string;
+    const { text: rawText, heading: rawHeading, source, secondsUsed, locale = "es" } = body as {
+      text?: string; heading?: string; source?: string; secondsUsed?: number; locale?: string;
     };
+    const task = practice.task as unknown as WritingTaskContent;
     // ⟦…⟧ = words the photo transcription thought were crossed out and the learner left marked.
-    const text = stripStruck((rawText ?? "").replace(/\r\n/g, "\n"));
+    const fullText = stripStruck((rawText ?? "").replace(/\r\n/g, "\n"));
+    // Formal letters: the addresses and date go apart and don't count, as in Trinity's word count.
+    const letter = hasLetterHeading(practice.genre, task.prompt)
+      ? letterParts(typeof rawHeading === "string" ? stripStruck(rawHeading) : "", fullText)
+      : null;
+    const text = letter ? letter.body : fullText;
+    const heading = letter?.heading ?? null;
+    if (heading && heading.length > MAX_HEADING_CHARS) {
+      return NextResponse.json({ error: "The letter heading is too long." }, { status: 400 });
+    }
     const wordCount = countWords(text);
     if (wordCount < MIN_SUBMIT_WORDS) {
       return NextResponse.json({ error: `Write at least ${MIN_SUBMIT_WORDS} words before submitting.` }, { status: 400 });
@@ -52,7 +62,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (previous && previous.version >= MAX_DRAFTS) {
       return NextResponse.json({ error: `You can submit up to ${MAX_DRAFTS} versions per task.` }, { status: 409 });
     }
-    if (previous && previous.text.trim() === text) {
+    if (previous && previous.text.trim() === text && (previous.heading ?? "") === (heading ?? "")) {
       return NextResponse.json({ error: "This version is identical to the previous one." }, { status: 400 });
     }
 
@@ -60,8 +70,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       level: practice.level as ExamLevel,
       taskType: practice.taskType as WritingTaskType,
       genre: practice.genre,
-      task: practice.task as unknown as WritingTaskContent,
+      task,
       text,
+      heading: letter ? letter.heading : undefined,
       locale,
       previous: previous?.feedback ? { version: previous.version, feedback: previous.feedback as unknown as WritingEvaluation } : null,
     });
@@ -78,6 +89,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         practiceId: practice.id,
         version: (previous?.version ?? 0) + 1,
         text,
+        heading,
         wordCount,
         source: source === "photo" ? "photo" : "typed",
         secondsUsed: seconds,
@@ -103,6 +115,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       id: draft.id,
       version: draft.version,
       text: draft.text,
+      heading: draft.heading,
       wordCount: draft.wordCount,
       source: draft.source === "photo" ? "photo" : "typed",
       secondsUsed: draft.secondsUsed,
