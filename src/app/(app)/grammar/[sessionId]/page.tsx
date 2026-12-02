@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { GrammarSessionClient } from "./grammar-session-client";
 import { LessonClient } from "./lesson-client";
 import { QUIZ_TYPE } from "@/lib/quiz";
-import { LESSON_TYPE, isTeachable, readLessonFeedback, toClientExercise, type LessonExercise, type TeacherLesson } from "@/lib/teacher";
+import { LESSON_TYPE, lessonFocus, readLessonFeedback, toClientExercise, type LessonExercise, type TeacherLesson } from "@/lib/teacher";
 import type { GrammarQuestion, GrammarQuestionResult, CefrLevel, GrammarExerciseType } from "@/types";
 
 type ClientQuestion = {
@@ -34,7 +34,7 @@ export default async function GrammarSessionPage({ params }: { params: Promise<{
   if (session.exerciseType === QUIZ_TYPE) redirect(`/quiz/${session.id}`);
 
   // Teacher lesson: the rule, the learner's own mistakes, and the exercises (answers stay on the server).
-  if (session.exerciseType === LESSON_TYPE && session.lesson && isTeachable(session.focus)) {
+  if (session.exerciseType === LESSON_TYPE && session.lesson && session.focus && lessonFocus(session.focus)) {
     return (
       <LessonClient
         id={session.id}

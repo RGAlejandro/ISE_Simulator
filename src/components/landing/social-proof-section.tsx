@@ -33,7 +33,7 @@ export function SocialProofSection() {
   const ref = useRef<HTMLDivElement>(null);
   const inView = useInView(ref, { once: true, margin: "-80px" });
   return (
-    <section className="paper-bg py-16 sm:py-20 border-y border-zinc-200/70 dark:border-zinc-800">
+    <section className="py-16 sm:py-20">
       <div ref={ref} className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <motion.h2 initial={{ opacity: 0, y: 16 }} animate={inView ? { opacity: 1, y: 0 } : {}}
           className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-center text-zinc-900 dark:text-zinc-50 mb-10">

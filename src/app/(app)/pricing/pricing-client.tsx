@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { AlertCircle, ArrowRight, Check, CreditCard, Loader2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NotebookHeader, NotebookPage, Stamp } from "@/components/notebook/notebook";
+import { PlanCompare } from "@/components/pricing/plan-compare";
+import { ProShowcase } from "@/components/pricing/pro-showcase";
 import { useI18n } from "@/components/i18n/language-provider";
 import { cn } from "@/lib/utils";
 
@@ -138,6 +140,10 @@ export function PricingClient({ signedIn, isPro, isAdmin, renewsAt, canceled, te
             <CreditCard className="mt-0.5 h-4 w-4 shrink-0" /> {p.testMode}
           </p>
         )}
+        {/* What Pro adds, shown (animated mocks of the real screens) and then point by point. */}
+        <ProShowcase />
+        <PlanCompare />
+
         {/* Teams isn't in the header for learners without a class: teachers find it here (and in the footer). */}
         <section id="teams" className="mt-12 flex scroll-mt-24 flex-col gap-4 border-y-2 border-ink py-6 sm:flex-row sm:items-center">
           <Users className="hidden h-6 w-6 shrink-0 text-ink sm:block" aria-hidden />

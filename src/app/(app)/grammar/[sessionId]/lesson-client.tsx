@@ -1,18 +1,19 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertCircle, ArrowLeft, Check, GraduationCap, Lightbulb, Loader2, X } from "lucide-react";
+import { AlertCircle, ArrowLeft, Check, GraduationCap, Lightbulb, Loader2, PenLine, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InkLink, NotebookHeader, NotebookPage, Section } from "@/components/notebook/notebook";
 import { useI18n } from "@/components/i18n/language-provider";
 import { LessonLoading, useStartLesson, useTagLabel } from "@/components/teacher/teacher-parts";
 import { cn } from "@/lib/utils";
-import type { ClientExercise, ExerciseResult, LessonFeedback, OwnMistake, TeachableTag, TeacherLesson } from "@/lib/teacher";
+import { lessonFocus, type ClientExercise, type ExerciseResult, type LessonFeedback, type OwnMistake, type TeacherLesson } from "@/lib/teacher";
 
 export function LessonClient({ id, focus, lesson, exercises, initialAnswers, initialFeedback }: {
   id: string;
-  focus: TeachableTag;
+  /** As stored: an error tag or "topic:<title>" (a lesson the tutor proposed). */
+  focus: string;
   lesson: TeacherLesson;
   exercises: ClientExercise[];
   initialAnswers: Record<string, string>;
@@ -27,13 +28,47 @@ export function LessonClient({ id, focus, lesson, exercises, initialAnswers, ini
   const [comment, setComment] = useState(initialFeedback?.comment ?? "");
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { start, starting, error: startError } = useStartLesson();
+  // The teacher's review of the wrong answers arrives after the instant check.
+  const [reviewing, setReviewing] = useState(initialFeedback?.review === "pending");
+  const [accepted, setAccepted] = useState(0);
+  const asked = useRef(false);
+  const { start, starting, startingLabel, error: startError } = useStartLesson();
+  const parsed = lessonFocus(focus);
+  const again = () => parsed && start(parsed.kind === "tag" ? parsed.tag : { topic: parsed.topic });
 
   const done = results !== null;
   const byId = new Map((results ?? []).map((r) => [r.id, r]));
   const score = results?.filter((r) => r.ok).length ?? 0;
   const left = exercises.filter((e) => !(answers[e.id] ?? "").trim()).length;
   let n = 0;
+
+  const review = useCallback(async (before: ExerciseResult[]) => {
+    if (asked.current) return;
+    asked.current = true;
+    setReviewing(true);
+    try {
+      const res = await fetch(`/api/teacher/lessons/${id}/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ locale }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(data.results)) {
+        setResults(data.results);
+        setComment(typeof data.comment === "string" ? data.comment : "");
+        const ok = (rs: ExerciseResult[]) => rs.filter((r) => r.ok).length;
+        setAccepted(Math.max(0, ok(data.results) - ok(before)));
+      }
+    } finally {
+      // If it fails, the standard explanations stay: the lesson is already marked.
+      setReviewing(false);
+    }
+  }, [id, locale]);
+
+  // Back on a lesson whose review never ran (closed too soon): run it now.
+  useEffect(() => {
+    if (initialFeedback?.review === "pending") void review(initialFeedback.results);
+  }, [initialFeedback, review]);
 
   const check = async () => {
     setChecking(true);
@@ -49,6 +84,7 @@ export function LessonClient({ id, focus, lesson, exercises, initialAnswers, ini
       setResults(data.results);
       setComment(typeof data.comment === "string" ? data.comment : "");
       requestAnimationFrame(() => document.getElementById("lesson-result")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+      if (data.review === "pending") void review(data.results);
     } catch {
       setError(tc.checkError);
     } finally {
@@ -58,7 +94,7 @@ export function LessonClient({ id, focus, lesson, exercises, initialAnswers, ini
 
   return (
     <div className="flex-1 bg-paper">
-      {starting && <LessonLoading topic={label(starting)} />}
+      {startingLabel && <LessonLoading topic={startingLabel} />}
       <NotebookPage className="pb-16">
         <Link href="/grammar" className="inline-flex items-center gap-1.5 pt-6 text-sm text-ink-soft hover:text-ink">
           <ArrowLeft className="h-3.5 w-3.5" /> {tc.back}
@@ -121,6 +157,7 @@ export function LessonClient({ id, focus, lesson, exercises, initialAnswers, ini
                     value={answers[e.id] ?? ""}
                     onChange={(v) => setAnswers((a) => ({ ...a, [e.id]: v }))}
                     result={byId.get(e.id)}
+                    reviewing={reviewing}
                   />
                 </div>
               </li>
@@ -132,9 +169,7 @@ export function LessonClient({ id, focus, lesson, exercises, initialAnswers, ini
               <Button size="lg" onClick={check} disabled={checking || left === exercises.length}>
                 {checking ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />{tc.checking}</> : tc.check}
               </Button>
-              {checking
-                ? <span className="text-sm text-ink-soft" role="status">{tc.checkingHint}</span>
-                : left > 0 && left < exercises.length && <span className="text-sm text-ink-soft">{t("teacher.unanswered", { n: left })}</span>}
+              {!checking && left > 0 && left < exercises.length && <span className="text-sm text-ink-soft">{t("teacher.unanswered", { n: left })}</span>}
               {error && <p className="flex items-center gap-1.5 text-sm text-pen" role="alert"><AlertCircle className="h-4 w-4" /> {error}</p>}
             </div>
           )}
@@ -143,6 +178,16 @@ export function LessonClient({ id, focus, lesson, exercises, initialAnswers, ini
         {done && (
           <Section n={++n} id="lesson-result" title={tc.scoreTitle}>
             <p className="font-display text-5xl font-semibold tabular-nums text-ink">{score}/{exercises.length}</p>
+            {reviewing ? (
+              <p role="status" className="mt-3 flex max-w-3xl items-start gap-2 text-sm leading-relaxed text-ink-soft">
+                <PenLine className="mt-0.5 h-4 w-4 shrink-0 text-pen motion-safe:animate-pulse" aria-hidden />
+                {tc.reviewing}
+              </p>
+            ) : accepted > 0 && (
+              <p role="status" className="mt-3 flex items-center gap-2 text-sm font-medium text-ink">
+                <Check className="h-4 w-4" aria-hidden /> {accepted === 1 ? tc.reviewAcceptedOne : t("teacher.reviewAccepted", { n: accepted })}
+              </p>
+            )}
             {comment && (
               <figure className="mt-6 flex max-w-3xl gap-3 border-l-2 border-ink pl-4">
                 <GraduationCap className="mt-0.5 h-5 w-5 shrink-0 text-ink" aria-hidden />
@@ -153,7 +198,7 @@ export function LessonClient({ id, focus, lesson, exercises, initialAnswers, ini
               </figure>
             )}
             <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
-              <Button onClick={() => start(focus)} disabled={starting !== null}>{t("teacher.another", { topic: topic.toLowerCase() })}</Button>
+              <Button onClick={again} disabled={starting !== null || !parsed}>{t("teacher.another", { topic: topic.toLowerCase() })}</Button>
               <InkLink href="/grammar">{tc.back}</InkLink>
               <InkLink href="/chat">{tc.askTutor}</InkLink>
             </div>
@@ -179,11 +224,13 @@ function Corrected({ mistake }: { mistake: OwnMistake }) {
   );
 }
 
-function Exercise({ exercise: e, value, onChange, result }: {
+function Exercise({ exercise: e, value, onChange, result, reviewing }: {
   exercise: ClientExercise;
   value: string;
   onChange: (v: string) => void;
   result: ExerciseResult | undefined;
+  /** The teacher is still looking at the wrong answers. */
+  reviewing: boolean;
 }) {
   const { dict } = useI18n();
   const tc = dict.teacher;
@@ -298,6 +345,11 @@ function Exercise({ exercise: e, value, onChange, result }: {
             </p>
           ) : (
             result.explanation && !result.note && <p className="leading-relaxed text-ink-soft">{result.explanation}</p>
+          )}
+          {reviewing && !result.ok && result.given.trim() && (
+            <p className="flex items-center gap-1.5 text-xs text-ink-soft">
+              <PenLine className="h-3.5 w-3.5 shrink-0 text-pen motion-safe:animate-pulse" aria-hidden /> {tc.reviewingOne}
+            </p>
           )}
         </div>
       )}

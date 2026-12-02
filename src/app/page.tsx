@@ -29,7 +29,7 @@ export default function Home() {
         <CTASection />
         <FeedbackSection />
       </main>
-      <Footer />
+      <Footer ruled />
     </>
   );
 }

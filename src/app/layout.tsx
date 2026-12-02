@@ -37,6 +37,9 @@ export const metadata: Metadata = {
   description:
     "AI-powered Trinity ISE exam simulator. Practice written and oral exams with instant feedback. Prepare for ISE Foundation to ISE IV (A2–C2).",
   keywords: ["Trinity ISE", "exam simulator", "English exam practice", "ISE preparation", "AI examiner"],
+  // The app has its own dark theme: the Dark Reader extension leaves sites with this tag alone
+  // (see also color-scheme in globals.css, for browsers' built-in automatic dark mode).
+  other: { "darkreader-lock": "true" },
 };
 
 export default function RootLayout({

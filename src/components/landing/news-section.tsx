@@ -16,7 +16,7 @@ const ITEMS = [
 export function NewsSection() {
   const t = useT();
   return (
-    <section id="new" className="scroll-mt-20 bg-paper py-16 sm:py-24">
+    <section id="new" className="scroll-mt-20 py-16 sm:py-24">
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
         <div className="max-w-2xl">
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-ink-soft">{t("lp.news.eyebrow")}</p>

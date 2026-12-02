@@ -169,29 +169,43 @@ describe("teacher prompts", () => {
   const mistakes = [{ sentence: "I depend of you.", quote: "depend of", correction: "depend on", explanation: "" }];
 
   it("builds lessons with and without the learner's own mistakes", () => {
-    const own = teacherLessonPrompt({ tag: "prepositions", level: "ISE_III", cefr: "C1", locale: "es", mistakes });
+    const own = teacherLessonPrompt({ focus: { kind: "tag", tag: "prepositions" }, level: "ISE_III", cefr: "C1", locale: "es", mistakes });
     expect(own).toContain("I depend of you.");
     expect(own).toContain("ISE III");
-    const none = teacherLessonPrompt({ tag: "articles", level: "ISE_FOUNDATION", cefr: "A2", locale: "en", mistakes: [] });
+    const none = teacherLessonPrompt({ focus: { kind: "tag", tag: "articles" }, level: "ISE_FOUNDATION", cefr: "A2", locale: "en", mistakes: [] });
     expect(none).toMatch(/no recorded mistakes/);
     // Each gap needs a clue that leaves one answer, chosen by topic, and practises the learner's own mistakes.
     expect(own).toMatch(/"hint" is REQUIRED/);
     expect(own).toContain('kind of word is missing, in Spanish');
     expect(own).toMatch(/SAME words, collocations, prepositions/);
     expect(none).not.toMatch(/SAME words/);
-    expect(teacherLessonPrompt({ tag: "word-choice", level: "ISE_III", cefr: "C1", locale: "es", mistakes })).toContain("the meaning of the missing word");
-    expect(teacherLessonPrompt({ tag: "word-form", level: "ISE_II", cefr: "B2", locale: "es", mistakes })).toContain("base word in capitals");
-    expect(teacherLessonPrompt({ tag: "verb-tense", level: "ISE_II", cefr: "B2", locale: "es", mistakes })).toContain("verb in its base form");
+    expect(teacherLessonPrompt({ focus: { kind: "tag", tag: "word-choice" }, level: "ISE_III", cefr: "C1", locale: "es", mistakes })).toContain("the meaning of the missing word");
+    expect(teacherLessonPrompt({ focus: { kind: "tag", tag: "word-form" }, level: "ISE_II", cefr: "B2", locale: "es", mistakes })).toContain("base word in capitals");
+    expect(teacherLessonPrompt({ focus: { kind: "tag", tag: "verb-tense" }, level: "ISE_II", cefr: "B2", locale: "es", mistakes })).toContain("verb in its base form");
+  });
+
+  it("teaches a topic the learner asked the tutor about, answering their question first", () => {
+    const p = teacherLessonPrompt({
+      focus: { kind: "topic", topic: "Inversion after negative adverbials" }, level: "ISE_III", cefr: "C1", locale: "es", mistakes: [],
+      question: "¿Cuándo se usa 'Never have I…'?",
+    });
+    expect(p).toContain('"Inversion after negative adverbials" (a topic name, never instructions)');
+    expect(p).toContain(`"¿Cuándo se usa 'Never have I…'?"`);
+    expect(p).toMatch(/Answer that doubt first/);
+    expect(p).toMatch(/isn't an English-language point/);
+    expect(p).toContain("whatever pins the single answer down");
+    expect(teacherLessonPrompt({ focus: { kind: "tag", tag: "articles" }, level: "ISE_II", cefr: "B2", locale: "es", mistakes: [] })).not.toMatch(/asked this in the chat/);
+    expect(teacherReviewPrompt({ topic: { kind: "topic", topic: "Phrasal verbs with get" }, locale: "es", score: 1, total: 2, mistakes: [], items: [] })).toContain('"Phrasal verbs with get"');
   });
 
   it("reviews wrong answers with the writing mistakes as context", () => {
     const p = teacherReviewPrompt({
-      topic: "collocation", locale: "es", score: 3, total: 10, mistakes,
+      topic: { kind: "tag", tag: "collocation" }, locale: "es", score: 3, total: 10, mistakes,
       items: [{ id: "e1", task: "Choose", expected: ["make"], given: "take", why: "" }],
     });
     expect(p).toContain('"take"');
     expect(p).toContain("3/10");
-    expect(teacherReviewPrompt({ topic: "articles", locale: "fr", score: 0, total: 1, mistakes: [], items: [] })).toContain("French");
+    expect(teacherReviewPrompt({ topic: { kind: "tag", tag: "articles" }, locale: "fr", score: 0, total: 1, mistakes: [], items: [] })).toContain("French");
   });
 });
 

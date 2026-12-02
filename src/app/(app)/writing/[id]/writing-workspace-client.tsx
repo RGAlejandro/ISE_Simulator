@@ -9,6 +9,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/i18n/language-provider";
+import { BookLoader } from "@/components/notebook/book-loader";
 import { FeedbackView, TaskCard, BAND_STYLES } from "@/components/writing/feedback-view";
 import { SourceTexts } from "@/components/writing/source-texts";
 import { PhraseBank } from "@/components/writing/phrase-bank";
@@ -432,16 +433,7 @@ export function WritingWorkspaceClient({
             {/* Editor side */}
             <section className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm overflow-hidden">
               {submitting ? (
-                <div className="flex min-h-[28rem] flex-col items-center justify-center gap-4 p-8 text-center">
-                  <div className="relative">
-                    <PenLine className="h-10 w-10 text-blue-500 animate-pulse" />
-                    <Loader2 className="absolute -right-3 -bottom-2 h-5 w-5 animate-spin text-blue-600" />
-                  </div>
-                  <div className="space-y-1 max-w-sm">
-                    <p className="font-display text-lg font-semibold text-zinc-900 dark:text-zinc-50">{w.marking}</p>
-                    <p className="text-sm text-zinc-500">{w.markingHint}</p>
-                  </div>
-                </div>
+                <BookLoader kind="marking" title={w.marking} hint={w.markingHint} className="flex min-h-[28rem] items-center" />
               ) : (
                 <>
                   {/* Toolbar */}

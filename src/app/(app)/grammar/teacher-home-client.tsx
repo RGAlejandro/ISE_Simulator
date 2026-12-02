@@ -39,14 +39,14 @@ export function TeacherHomeClient({ writings, weak, topics, history, canStart, i
   const { dict, t, locale } = useI18n();
   const tc = dict.teacher;
   const label = useTagLabel();
-  const { start, starting, error } = useStartLesson();
+  const { start, starting, startingLabel, error } = useStartLesson();
   const day = (iso: string) => new Date(iso).toLocaleDateString(locale, { day: "numeric", month: "short" });
   const max = weak[0]?.count ?? 1;
   const blocked = !canStart || starting !== null;
 
   return (
     <div className="flex-1 bg-paper">
-      {starting && <LessonLoading topic={label(starting)} />}
+      {startingLabel && <LessonLoading topic={startingLabel} />}
       <NotebookPage className="pb-16">
         <NotebookHeader title={tc.title} subtitle={tc.subtitle} />
 

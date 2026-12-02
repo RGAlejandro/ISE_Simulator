@@ -4,6 +4,13 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
+  /*
+   * The app has its own light and dark themes: say so, or browsers with an
+   * automatic dark mode for websites (Chrome's "Auto Dark Mode for Web
+   * Contents", Brave, Edge, Opera…) repaint the light notebook as a muddy dark
+   * page. "only" forbids that override; the dark theme declares itself below.
+   */
+  color-scheme: only light;
   --background: #ffffff;
   --foreground: #0a0a0a;
   /* Academic Press identity */
@@ -55,6 +62,8 @@
 
 /* Dark mode via .dark class (controlled by ThemeProvider + anti-flash script) */
 .dark {
+  /* Native controls (scrollbars, date pickers, selects) follow the dark theme too. */
+  color-scheme: dark;
   --background: #0a0a0a;
   --foreground: #ededed;
   --brand: #93b4ff;          /* light periwinkle — readable accent text on dark */
@@ -146,6 +155,45 @@ body {
   background-image: linear-gradient(var(--paper-line) 1px, transparent 1px);
   background-size: 100% 2rem;
   background-position: 0 -1px;
+}
+
+/* Book loader (long AI waits): a pen writes the right-hand page, then the page
+   turns and a new one starts. Re-mounted each page (see BookLoader). */
+.book-page {
+  background-color: var(--paper);
+  background-image: linear-gradient(var(--rule) 1px, transparent 1px);
+  background-size: 100% 16px;
+}
+@keyframes book-ink { to { stroke-dashoffset: 0; } }
+.book-ink {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: book-ink 1.1s linear forwards;
+}
+@keyframes book-pen {
+  0.00% { transform: translate(10px, 18px) rotate(-8deg); }
+  15.71% { transform: translate(108px, 18px) rotate(4deg); }
+  17.14% { transform: translate(10px, 34px) rotate(-8deg); }
+  32.86% { transform: translate(102px, 34px) rotate(4deg); }
+  34.29% { transform: translate(10px, 50px) rotate(-8deg); }
+  50.00% { transform: translate(110px, 50px) rotate(4deg); }
+  51.43% { transform: translate(10px, 66px) rotate(-8deg); }
+  67.14% { transform: translate(96px, 66px) rotate(4deg); }
+  68.57% { transform: translate(10px, 82px) rotate(-8deg); }
+  84.29% { transform: translate(68px, 82px) rotate(4deg); }
+  100% { transform: translate(68px, 82px) rotate(4deg); }
+}
+.book-pen { animation: book-pen 7s linear forwards; }
+@keyframes book-flip {
+  from { transform: rotateY(0deg); }
+  to { transform: rotateY(-180deg); }
+}
+.book-flip { transform-origin: left center; animation: book-flip 0.9s cubic-bezier(0.45, 0.05, 0.25, 1) forwards; }
+@keyframes book-shade { 0%, 100% { opacity: 0; } 50% { opacity: 0.18; } }
+.book-shade { animation: book-shade 0.9s ease-in-out forwards; }
+@media (prefers-reduced-motion: reduce) {
+  .book-ink { animation: none; stroke-dashoffset: 0; }
+  .book-pen, .book-flip, .book-shade { animation: none; display: none; }
 }
 
 /* Live Examiner orb: idle breathing */

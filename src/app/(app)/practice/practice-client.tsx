@@ -10,6 +10,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
 } from "@/components/ui/dialog";
 import { useI18n } from "@/components/i18n/language-provider";
+import { BookLoader } from "@/components/notebook/book-loader";
 import { FREE_DAILY_LIMIT } from "@/lib/constants";
 import { LevelPicker } from "@/components/practice/level-picker";
 import { cn } from "@/lib/utils";
@@ -173,15 +174,13 @@ export function PracticeClient({ isPro, usage, examModules, examLevel, autoStart
         </DialogContent>
       </Dialog>
 
-      {generatingMessage && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-paper/80 backdrop-blur-sm" role="status">
-          <div className="mx-4 max-w-sm border-y-2 border-ink bg-paper px-8 py-6 text-center">
-            <Loader2 className="mx-auto h-6 w-6 animate-spin text-ink" />
-            <p className="mt-3 font-display text-lg font-semibold text-ink">{t("practice.loading.title")}</p>
-            <p className="mt-1 text-sm text-ink-soft">{generatingMessage}</p>
-            <p className="mt-3 text-xs text-ink-soft">{t("practice.loading.hint")}</p>
-          </div>
-        </div>
+      {generatingMessage && loading && (
+        <BookLoader
+          overlay
+          kind={loading === "written" ? "exam" : loading}
+          title={dict.loader.titles[loading === "written" ? "exam" : loading]}
+          hint={t("practice.loading.hint")}
+        />
       )}
 
       <div className="flex-1 bg-paper">

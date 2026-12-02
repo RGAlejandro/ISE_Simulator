@@ -2,12 +2,13 @@
 
 import { useId, useImperativeHandle, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, BookOpen, Check, Database, Loader2, Sparkles } from "lucide-react";
+import { ArrowRight, BookOpen, Check, Database, GraduationCap, Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/i18n/language-provider";
 import { cn } from "@/lib/utils";
 import { MAX_LIST_NAME, type TutorAction, type TutorDataKey } from "@/lib/tutor";
 import { EXAM_LEVELS } from "@/lib/constants";
+import { LessonLoading, useStartLesson } from "@/components/teacher/teacher-parts";
 
 /** "Looked at: Readiness · Writing mistakes" — what the tutor based its answer on. */
 export function UsedDataChips({ keys }: { keys: TutorDataKey[] }) {
@@ -264,6 +265,51 @@ export function SetGoalAction({ action }: { action: Extract<TutorAction, { type:
           </Button>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * A lesson the tutor offers on what the learner asked: the rule explained and
+ * ten exercises, prepared only if they say yes (with their own mistakes when
+ * the topic is one of their error types).
+ */
+export function LessonAction({ action, question }: { action: Extract<TutorAction, { type: "start_lesson" }>; question?: string }) {
+  const { dict } = useI18n();
+  const c = dict.chat.lesson;
+  const { start, starting, startingLabel, error } = useStartLesson();
+  const [declined, setDeclined] = useState(false);
+
+  if (declined) {
+    return (
+      <p className="text-xs text-ink-soft">
+        {c.declined}{" "}
+        <button type="button" onClick={() => setDeclined(false)} className="font-medium text-ink underline decoration-rule decoration-2 underline-offset-4 hover:decoration-marker">{c.undo}</button>
+      </p>
+    );
+  }
+  return (
+    <div className="border-y-2 border-ink bg-paper px-4 py-3 space-y-2">
+      {startingLabel && <LessonLoading topic={startingLabel} />}
+      <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-brand">
+        <GraduationCap className="h-3.5 w-3.5" aria-hidden /> {c.badge}
+      </p>
+      <p className="font-display text-lg font-semibold leading-snug text-ink">{action.topic}</p>
+      <p className="text-xs text-ink-soft">{action.focus ? c.metaOwn : c.meta}</p>
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+        <p className="text-xs text-pen" role="alert">{error ?? ""}</p>
+        <div className="flex shrink-0 gap-2">
+          <Button size="sm" variant="ghost" onClick={() => setDeclined(true)} disabled={starting !== null}>{c.no}</Button>
+          <Button
+            size="sm"
+            className="gap-1.5"
+            disabled={starting !== null}
+            onClick={() => start({ topic: action.topic, focus: action.focus, question: question?.slice(0, 400) })}
+          >
+            {starting ? <><Loader2 className="h-3.5 w-3.5 animate-spin" />{c.preparing}</> : c.start}
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }

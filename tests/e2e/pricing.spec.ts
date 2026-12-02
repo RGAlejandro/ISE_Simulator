@@ -28,3 +28,36 @@ test.describe("Pricing page", () => {
     await expect(subs).toHaveCount(2);
   });
 });
+
+test.describe("Pricing: what Pro adds", () => {
+  test("each Pro feature has its demo, and the tabs switch between them", async ({ page }) => {
+    // Reduced motion: every demo is shown complete and still.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/pricing");
+    const tabs = page.locator('#pro [role="tab"]');
+    await expect(tabs).toHaveCount(6);
+    await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator("#pro-panel")).toContainText("I was born ___ 1998.");
+    await tabs.nth(4).click();
+    await expect(tabs.nth(4)).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator("#pro-panel")).toContainText("Reading 27/30");
+    // No pause button when nothing moves.
+    await expect(page.locator("#pro-panel").getByRole("button")).toHaveCount(0);
+  });
+
+  test("the demos play and can be paused", async ({ page }) => {
+    await page.goto("/pricing");
+    await page.locator("#pro").scrollIntoViewIfNeeded();
+    const pause = page.locator("#pro-panel").getByRole("button");
+    await expect(pause).toBeVisible();
+    await pause.click();
+    await expect(pause).toHaveAttribute("aria-label", /Play|Reproducir|Lecture/);
+  });
+
+  test("Free and Pro side by side, feature by feature", async ({ page }) => {
+    await page.goto("/pricing");
+    const rows = page.locator('#compare [role="row"]');
+    await expect(rows).toHaveCount(17);
+    await expect(page.locator("#compare")).toContainText(/Unlimited|Sin límite|Illimité/);
+  });
+});

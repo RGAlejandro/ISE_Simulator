@@ -41,7 +41,7 @@ export function ReadinessScoreSection() {
   const C = 2 * Math.PI * R;
 
   return (
-    <section className="paper-bg py-16 sm:py-24 border-y border-zinc-200/70 dark:border-zinc-800">
+    <section className="py-16 sm:py-24">
       <div ref={ref} className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 grid lg:grid-cols-2 gap-10 lg:gap-16 items-center">
         {/* Copy */}
         <motion.div

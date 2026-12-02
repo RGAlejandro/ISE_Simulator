@@ -215,7 +215,8 @@ function DemoWindow() {
 export function HeroSection() {
   const t = useT();
   return (
-    <section className="relative overflow-hidden min-h-[calc(100dvh-4rem)] sm:min-h-screen flex items-center">
+    <section className="relative overflow-x-clip min-h-[calc(100dvh-4rem)] sm:min-h-screen flex items-center">
+      {/* overflow-x-clip, not hidden: the glows fade into the next section instead of ending in a hard edge. */}
 
       {/* Animated background orbs — scaled down on mobile */}
       <motion.div

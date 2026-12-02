@@ -1,3 +1,5 @@
+import { cleanLessonTopic, isTeachable, type TeachableTag } from "@/lib/teacher";
+
 /**
  * Personal tutor (Pro chat): shared types and pure helpers.
  * The AI only *proposes* actions; the learner confirms each one in the UI,
@@ -50,7 +52,9 @@ export interface GoalChange {
 export type TutorAction =
   | { type: "create_vocab_list"; name: string; words: TutorWord[] }
   | { type: "practice"; module: PracticeModule; label: string; href: string }
-  | ({ type: "set_goal" } & GoalChange);
+  | ({ type: "set_goal" } & GoalChange)
+  /** A short lesson with exercises on what the learner asked about; focus = the matching error tag, if any (then their own mistakes go in). */
+  | { type: "start_lesson"; topic: string; focus: TeachableTag | null };
 
 export interface TutorResponse {
   reply: string;
@@ -167,6 +171,11 @@ function sanitizeAction(raw: unknown): TutorAction | null {
     if (typeof a.examDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(a.examDate)) goal.examDate = a.examDate;
     return Object.keys(goal).length > 0 ? { type: "set_goal", ...goal } : null;
   }
+  if (a.type === "start_lesson") {
+    const topic = cleanLessonTopic(a.topic);
+    if (!topic) return null;
+    return { type: "start_lesson", topic, focus: isTeachable(a.focus) ? a.focus : null };
+  }
   if (a.type === "practice") {
     const mod = a.module as PracticeModule;
     if (!(PRACTICE_MODULES as readonly string[]).includes(mod)) return null;
@@ -186,6 +195,7 @@ export function sanitizeTutorResponse(raw: unknown): TutorResponse {
   const actions: TutorAction[] = [];
   let hasList = false;
   let hasGoal = false;
+  let hasLesson = false;
   let practices = 0;
   const seenHrefs = new Set<string>();
   for (const item of Array.isArray(obj.actions) ? obj.actions : []) {
@@ -197,6 +207,9 @@ export function sanitizeTutorResponse(raw: unknown): TutorResponse {
     } else if (action.type === "set_goal") {
       if (hasGoal) continue;
       hasGoal = true;
+    } else if (action.type === "start_lesson") {
+      if (hasLesson) continue;
+      hasLesson = true;
     } else {
       if (practices >= MAX_PRACTICE_ACTIONS || seenHrefs.has(action.href)) continue;
       practices++;

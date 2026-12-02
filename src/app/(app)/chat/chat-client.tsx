@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/i18n/language-provider";
 import { RichText } from "@/components/chat/rich-text";
-import { PracticeAction, SetGoalAction, UsedDataChips, VocabListGroup } from "@/components/chat/tutor-actions";
+import { LessonAction, PracticeAction, SetGoalAction, UsedDataChips, VocabListGroup } from "@/components/chat/tutor-actions";
 import { findYouTubeUrl } from "@/lib/youtube";
 import { downscaleImage } from "@/lib/image-resize";
 import { MAX_TUTOR_PHOTOS, type TutorAction, type TutorDataKey } from "@/lib/tutor";
@@ -457,6 +457,9 @@ export function ChatClient({ isPro, firstName, startWithPhotos, conversations: i
                             <VocabListGroup actions={m.actions.filter((a) => a.type === "create_vocab_list")} />
                           )}
                           {m.actions?.map((a, ai) => (a.type === "set_goal" ? <SetGoalAction key={ai} action={a} /> : null))}
+                          {m.actions?.map((a, ai) => (a.type === "start_lesson"
+                            ? <LessonAction key={ai} action={a} question={messages.slice(0, i).findLast((x) => x.role === "user")?.content} />
+                            : null))}
                           {m.actions?.some((a) => a.type === "practice") && (
                             <div className="flex flex-wrap gap-2">
                               {m.actions.map((a, ai) => (a.type === "practice" ? <PracticeAction key={ai} action={a} /> : null))}

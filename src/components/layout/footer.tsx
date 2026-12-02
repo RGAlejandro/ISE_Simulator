@@ -4,10 +4,11 @@ import Link from "next/link";
 import { BookOpen } from "lucide-react";
 import { useT } from "@/components/i18n/language-provider";
 
-export function Footer() {
+/** ruled: the landing's lined paper; elsewhere plain paper, like the app's notebook pages above it. */
+export function Footer({ ruled = false }: { ruled?: boolean }) {
   const t = useT();
   return (
-    <footer className="border-t border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950">
+    <footer className={`${ruled ? "paper-bg" : "bg-paper"} border-t border-rule`}>
       <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
         <div className="grid grid-cols-2 gap-8 md:grid-cols-4">
           <div className="col-span-1 md:col-span-2">

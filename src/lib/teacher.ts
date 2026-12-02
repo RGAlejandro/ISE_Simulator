@@ -24,6 +24,39 @@ export function isTeachable(v: unknown): v is TeachableTag {
   return typeof v === "string" && (TEACHABLE_TAGS as string[]).includes(v);
 }
 
+// ─── Lessons on any topic (proposed by the tutor in the chat) ────────────────
+
+/** GrammarSession.focus of a lesson on a free topic: "topic:<title>". An error tag otherwise. */
+export const TOPIC_PREFIX = "topic:";
+export const MAX_LESSON_TOPIC = 80;
+/** The learner's question that led to the lesson, passed to the lesson writer as context. */
+export const MAX_LESSON_QUESTION = 400;
+
+export type LessonFocus =
+  | { kind: "tag"; tag: TeachableTag }
+  /** tag: the learner's error type closest to the topic, whose mistakes the lesson can use. */
+  | { kind: "topic"; topic: string; tag?: TeachableTag };
+
+/** A lesson topic as written by the tutor: one line, bounded, with some letters in it. */
+export function cleanLessonTopic(v: unknown): string {
+  if (typeof v !== "string") return "";
+  const s = v.replace(/[\u0000-\u001f<>{}`]/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_LESSON_TOPIC).trim();
+  return /\p{L}{2,}/u.test(s) ? s : "";
+}
+
+/** What a stored focus means: one of the error tags, a free topic, or nothing usable. */
+export function lessonFocus(v: unknown): LessonFocus | null {
+  if (isTeachable(v)) return { kind: "tag", tag: v };
+  if (typeof v === "string" && v.startsWith(TOPIC_PREFIX)) {
+    const topic = cleanLessonTopic(v.slice(TOPIC_PREFIX.length));
+    return topic ? { kind: "topic", topic } : null;
+  }
+  return null;
+}
+
+/** The focus to store for a lesson on a free topic. */
+export const topicFocus = (topic: string) => `${TOPIC_PREFIX}${cleanLessonTopic(topic)}`;
+
 // ─── Diagnosis ───────────────────────────────────────────────────────────────
 
 export interface OwnMistake {
@@ -147,19 +180,79 @@ export interface ExerciseResult {
 }
 
 /** What a checked lesson stores: each exercise plus the teacher's closing comment. */
+/**
+ * The teacher's review of the wrong answers, which comes after the instant
+ * check: pending (to do), running (being done), done, or none (nothing to
+ * review, or it couldn't be done: the standard explanations stay).
+ */
+export type LessonReview = "pending" | "running" | "done" | "none";
+
 export interface LessonFeedback {
   results: ExerciseResult[];
   comment: string;
+  review?: LessonReview;
 }
 
 /** Stored feedback, old (a bare results array) or new. */
+const REVIEWS: LessonReview[] = ["pending", "running", "done", "none"];
+
 export function readLessonFeedback(raw: unknown): LessonFeedback | null {
   if (Array.isArray(raw)) return { results: raw as ExerciseResult[], comment: "" };
   if (raw && typeof raw === "object" && Array.isArray((raw as LessonFeedback).results)) {
     const f = raw as LessonFeedback;
-    return { results: f.results, comment: typeof f.comment === "string" ? f.comment : "" };
+    const out: LessonFeedback = { results: f.results, comment: typeof f.comment === "string" ? f.comment : "" };
+    if (REVIEWS.includes(f.review as LessonReview)) out.review = f.review;
+    return out;
   }
   return null;
+}
+
+/** A wrong answer for the teacher to look at. */
+export interface ReviewItem {
+  id: string;
+  task: string;
+  expected: string[];
+  given: string;
+  why: string;
+}
+
+/** The wrong answers worth a review (blank ones aren't: there's nothing to accept or explain). */
+export function reviewItems(exercises: LessonExercise[], results: ExerciseResult[]): ReviewItem[] {
+  return exercises.flatMap((e) => {
+    const r = results.find((x) => x.id === e.id);
+    if (!r || r.ok || !r.given.trim()) return [];
+    return [{
+      id: e.id,
+      task: describeExercise(e),
+      expected: e.kind === "choice" ? [e.options[e.answer]] : e.accepted,
+      given: e.kind === "choice" ? (e.options[Number(r.given)] ?? r.given) : r.given,
+      why: e.explanation,
+    }];
+  });
+}
+
+/**
+ * Apply the teacher's verdicts: an answer that is also right is accepted (with
+ * a note on why), the rest get the teacher's personal explanation. Only the
+ * answers that were sent for review can change.
+ */
+export function applyReview(results: ExerciseResult[], review: unknown, reviewed: ReadonlySet<string>): { results: ExerciseResult[]; comment: string } {
+  const out = results.map((r) => ({ ...r }));
+  const raw = review && typeof review === "object" ? (review as { verdicts?: unknown; comment?: unknown }) : {};
+  for (const v of Array.isArray(raw.verdicts) ? raw.verdicts : []) {
+    const r = out.find((x) => x.id === (v as { id?: unknown })?.id);
+    if (!r || r.ok || !reviewed.has(r.id)) continue;
+    const fb = (v as { feedback?: unknown }).feedback;
+    const text = typeof fb === "string" ? fb.replace(/\s+/g, " ").trim().slice(0, 500) : "";
+    if ((v as { ok?: unknown }).ok === true) {
+      r.ok = true;
+      r.note = text;
+    } else if (text) {
+      r.why = text;
+    }
+  }
+  const comment = typeof raw.comment === "string" ? raw.comment.replace(/\s+/g, " ").trim().slice(0, 700) : "";
+  return { results: out, comment };
 }
 
 /** The task as text, for the AI's review of a wrong answer. */

@@ -133,7 +133,7 @@ export function ErrorAnalysis({ errors, lessons }: { errors: ErrorOverview; less
   const { dict, t, locale } = useI18n();
   const d = dict.diagnosis;
   const label = useTagLabel();
-  const { start, starting, error } = useStartLesson();
+  const { start, starting, startingLabel, error } = useStartLesson();
   const [all, setAll] = useState(false);
   const num = (n: number) => n.toLocaleString(locale, { maximumFractionDigits: 1 });
   const day = (iso: string) => new Date(iso).toLocaleDateString(locale, { day: "numeric", month: "short" });
@@ -142,7 +142,7 @@ export function ErrorAnalysis({ errors, lessons }: { errors: ErrorOverview; less
 
   return (
     <div className="space-y-8">
-      {starting && <LessonLoading topic={label(starting)} />}
+      {startingLabel && <LessonLoading topic={startingLabel} />}
       <div className="grid gap-10 md:grid-cols-[18rem_minmax(0,1fr)]">
         <div>
           <p className={eyebrow}>{d.ratePer100}</p>

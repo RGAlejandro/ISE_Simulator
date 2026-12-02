@@ -4,11 +4,12 @@ import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  ArrowRight, BookOpen, CheckCircle2, Circle, Dices, GraduationCap, Loader2, NotebookPen, PenTool, Timer, Trash2,
+  ArrowRight, BookOpen, CheckCircle2, Circle, Dices, GraduationCap, NotebookPen, PenTool, Timer, Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/i18n/language-provider";
+import { BookLoader } from "@/components/notebook/book-loader";
 import { BAND_STYLES } from "@/components/writing/feedback-view";
 import { Roulette, type Reel } from "@/components/writing/roulette";
 import { bandFromScore, type ErrorTagStat } from "@/lib/writing";
@@ -192,17 +193,15 @@ export function WritingHubClient({
                 }}
               />
             ) : starting ? (
-              <div className="flex flex-1 flex-col items-center justify-center gap-4 py-16 text-center">
-                <div className="relative">
-                  <PenTool className="h-10 w-10 text-blue-500 animate-pulse" />
-                  <Loader2 className="absolute -right-3 -bottom-2 h-5 w-5 animate-spin text-blue-600" />
-                </div>
-                <div className="space-y-1">
-                  <p className="font-display text-lg font-semibold text-zinc-900 dark:text-zinc-50">{w.generating}</p>
-                  {picked && <p className="text-sm font-medium text-blue-700 dark:text-blue-300">{picked.genre} · {picked.topic}</p>}
-                  {taskType === "READING_INTO_WRITING" && <p className="text-sm text-zinc-500">{w.generatingTask3}</p>}
-                </div>
-              </div>
+              <BookLoader
+                kind={taskType === "READING_INTO_WRITING" ? "task3" : "task4"}
+                title={w.generating}
+                hint={<>
+                  {picked && <span className="block font-medium text-ink first-letter:uppercase">{picked.genre} · {picked.topic}</span>}
+                  {taskType === "READING_INTO_WRITING" && <span className="block">{w.generatingTask3}</span>}
+                </>}
+                className="flex-1"
+              />
             ) : (
               <div className="space-y-7">
                 <h2 className="font-display text-xl font-semibold text-zinc-900 dark:text-zinc-50">{w.setupTitle}</h2>

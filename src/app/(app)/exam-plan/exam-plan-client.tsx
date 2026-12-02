@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { AlertCircle, Lightbulb, Loader2, Lock, Sparkles } from "lucide-react";
+import { AlertCircle, Lightbulb, Lock, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/i18n/language-provider";
+import { BookLoader } from "@/components/notebook/book-loader";
 import { InkLink, NotebookHeader, NotebookPage, Section } from "@/components/notebook/notebook";
 import { useTagLabel } from "@/components/teacher/teacher-parts";
 import { CheatSheetPdfButton } from "@/components/exam-plan/cheat-sheet-pdf";
@@ -167,13 +168,7 @@ export function ExamPlanClient({ sprint, isPro }: { sprint: ExamSprint | null; i
                         </span>
                       </p>
                     ) : writing ? (
-                      <div role="status" aria-live="polite" className="flex items-start gap-3 border-l-2 border-marker py-1 pl-3">
-                        <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-ink-soft" aria-hidden />
-                        <div>
-                          <p className="text-sm font-semibold text-ink">{s.generating}</p>
-                          <p className="text-xs text-ink-soft">{s.generatingHint}</p>
-                        </div>
-                      </div>
+                      <BookLoader kind="sheet" title={s.generating} hint={s.generatingHint} className="px-0 py-4" />
                     ) : (
                       <Button onClick={prepare} variant={content ? "outline" : "default"} className="gap-1.5">
                         <Sparkles className="h-4 w-4" aria-hidden /> {content ? s.regenerate : s.generate}
