@@ -30,6 +30,7 @@ describe("readDocument", () => {
     vi.mocked(generateWithFiles).mockReset();
   });
 
+  // The first PDF read loads pdf.js cold, which can take longer than the default 5 s on slow machines.
   it("reads the text of a PDF, without page markers", async () => {
     const doc = await readDocument(pdf([["Dear Mr Finch,", "I am writing to propose a youth council."], ["Phrasal verbs: carry out, bring about."]]));
     expect(doc).toEqual({
@@ -37,7 +38,7 @@ describe("readDocument", () => {
       text: "Dear Mr Finch,\nI am writing to propose a youth council.\n\nPhrasal verbs: carry out, bring about.",
     });
     expect(generateWithFiles).not.toHaveBeenCalled();
-  });
+  }, 30_000);
 
   it("asks the AI to read a scanned PDF (no text layer)", async () => {
     vi.mocked(generateWithFiles).mockResolvedValue({ text: "Handwritten notes about the environment and climate change." });

@@ -1,9 +1,11 @@
-import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 /**
  * Unit and integration tests (Vitest). The browser flows are covered by the
  * Playwright suite in tests/e2e.
+ *
+ * This file is .mts (ESM): Vite 7 is ESM-only and Node < 20.19 cannot require() it from a CJS config.
  *
  *   npm test               — run once
  *   npm run test:watch     — re-run on change
@@ -11,7 +13,7 @@ import { defineConfig } from "vitest/config";
  */
 export default defineConfig({
   resolve: {
-    alias: { "@": path.resolve(__dirname, "src") },
+    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },
   // Components render in tests too (tests/unit/components): the React 17+ JSX runtime, as in Next.
   esbuild: { jsx: "automatic" },
